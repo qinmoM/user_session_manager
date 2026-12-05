@@ -1,0 +1,3 @@
+[submodule "external/qinmo_net"]
+	path = external/qinmo_net
+	url = https://github.com/qinmoM/qinmo_net
