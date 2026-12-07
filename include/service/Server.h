@@ -1,5 +1,7 @@
 #pragma once
 
+#include "model/UserModel.h"
+#include "model/UserSessionModel.h"
 #include <qinmo/net.h>
 
 namespace my
@@ -32,16 +34,24 @@ private:
     template <typename T>
     using Contexts = qinmo::net::Contexts<T>;
     using Method = qinmo::net::http::Method;
+    using StateCode = qinmo::net::http::StateCode;
     using HttpServer = qinmo::net::http::Server;
     using RouteRules = qinmo::net::http::RouteRules<RouteType>;
     using RouteResult = qinmo::net::http::RouteResult<RouteType>;
     using CRTcpConnPtr = qinmo::net::CRTcpConnPtr;
 
 private:
+    void registerMessage(Context& context);
+    void loginMessage(Context& context);
+    void logoutMessage(Context& context);
+
     HttpServer server_;
     RouteRules routes_;
 
     Contexts<RouteResult> routeResults_;
     Contexts<std::string> bodys_;
+
+    UserModel users_;
+    UserSessionModel sessions_;
 };
 } // namespace my
