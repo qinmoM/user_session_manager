@@ -2,10 +2,12 @@
 
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#include <argon2.h>
 #include <qinmo/tool/StringView.h>
 
 namespace my
 {
+
 /// @brief calculate SHA-256
 /// @return returns a 32-byte SHA-256 result on success; otherwise returns an empty string
 inline std::string sha256(qinmo::StringView sv)
@@ -18,6 +20,16 @@ inline std::string sha256(qinmo::StringView sv)
 
     return res;
 }
+/// @brief calculate SHA-256
+/// @throw throw runtime on failed
+inline std::string sha256_t(qinmo::StringView sv)
+{
+    std::string res = sha256(sv);
+    if (res.empty())
+        throw std::runtime_error("sha256 failed");
+
+    return res;
+}
 
 
 /// @brief generate RFC4122 UUID v4 with lower case
@@ -27,7 +39,7 @@ inline std::string uuid_v4()
     static const char hex[] = "0123456789abcdef";
     unsigned char bytes[16];
 
-    if (RAND_bytes(bytes, static_cast<int>(sizeof(bytes))) != 1)
+    if (1 != RAND_bytes(bytes, static_cast<int>(sizeof(bytes))))
         return std::string();
 
     bytes[6] = (bytes[6] & 0x0f) | 0x40;    // Version 4
@@ -46,4 +58,70 @@ inline std::string uuid_v4()
 
     return res;
 }
+/// @brief generate RFC4122 UUID v4 with lower case
+/// @throw throw runtime_error on failed
+inline std::string uuid_v4_t()
+{
+    std::string res = uuid_v4();
+    if (res.empty())
+        throw std::runtime_error("uuid_v4 failed");
+
+    return res;
+}
+
+
+
+/// @brief encode PHC use Argon2id hash
+/// @return returns argon2id hash string on success; otherwise returns an empty string
+inline std::string argon2id_encoded(qinmo::StringView password)
+{
+    constexpr uint32_t memory = 65536;  // 64MiB
+    constexpr uint32_t turn = 3;        // 3 turn
+    constexpr uint32_t parallel = 4;    // 4 parallel
+    constexpr uint32_t salt_len = 16;   // salt = 16-byte
+    constexpr uint32_t hash_len = 32;   // output 32-byte
+
+    char buf[256];
+    unsigned char salt[salt_len];
+
+    if (1 != RAND_bytes(salt, static_cast<int>(sizeof(salt))) || ARGON2_OK != argon2id_hash_encoded(
+            turn, memory, parallel,
+            password.data(), password.size(),
+            salt, salt_len, hash_len, buf, sizeof(buf)
+        ))
+        return std::string();
+
+    return std::string(buf);
+}
+/// @brief encode PHC use Argon2id hash
+/// @throw throw runtime_error on failed
+inline std::string argon2id_encoded_t(qinmo::StringView password)
+{
+    std::string res = argon2id_encoded(password);
+    if (res.empty())
+        throw std::runtime_error("argon2id_encoded failed");
+
+    return res;
+}
+
+/// @brief verify `password`'s Argon2id hash and `encoded_hash`
+/// @return returns true on success; otherwise returns false
+inline bool argon2id_verify(const std::string& encoded_hash, qinmo::StringView password)
+{
+    return ARGON2_OK == ::argon2id_verify(encoded_hash.c_str(), password.data(), password.size());
+}
+/// @brief verify `password`'s Argon2id hash and `encoded_hash`
+/// @throw throw runtime_error on failed
+inline bool argon2id_verify_t(const std::string& encoded_hash, qinmo::StringView password)
+{
+    int ret = ::argon2id_verify(encoded_hash.c_str(), password.data(), password.size());
+    if (ARGON2_OK == ret)
+        return true;
+
+    if (ARGON2_VERIFY_MISMATCH == ret)
+        return false;
+
+    throw std::runtime_error("argon2id_verify failed");
+}
+
 } // namespace my
