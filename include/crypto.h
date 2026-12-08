@@ -9,6 +9,21 @@
 namespace my
 {
 
+/// @brief get `byte`-byte crypto rand string
+/// @return return empty string on failed
+inline std::string get_rand_bytes(std::size_t byte)
+{
+    if (0 == byte)
+        return std::string();
+
+    std::string out(byte, '\0');
+    if (1 != RAND_bytes(reinterpret_cast<unsigned char*>(out.data()), out.size()))
+        return std::string();
+
+    return out;
+}
+
+
 /// @brief calculate SHA-256
 /// @return returns a 32-byte SHA-256 result on success; otherwise returns an empty string
 inline std::string sha256(qinmo::StringView sv)
