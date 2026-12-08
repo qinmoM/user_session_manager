@@ -4,6 +4,7 @@
 #include <openssl/rand.h>
 #include <argon2.h>
 #include <qinmo/tool/StringView.h>
+#include <limits>
 
 namespace my
 {
@@ -122,6 +123,94 @@ inline bool argon2id_verify_t(const std::string& encoded_hash, qinmo::StringView
         return false;
 
     throw std::runtime_error("argon2id_verify failed");
+}
+
+
+
+/// @brief convert to base64URL
+/// @throw throw length_error and runtime_error
+inline std::string base64url_encode_t(std::string_view bytes)
+{
+    if (bytes.empty())
+        return {};
+
+    // EVP_EncodeBlock takes an int and returns the encoded length as an int.
+    constexpr std::size_t max_input = (std::numeric_limits<int>::max() / 4) * 3;
+    if (bytes.size() > max_input)
+        throw std::length_error("Base64url input is too large");
+
+    const std::size_t encoded_size = 4 * ((bytes.size() + 2) / 3);
+    std::string encoded(encoded_size + 1, '\0'); // OpenSSL writes a trailing NUL.
+
+    const int written = EVP_EncodeBlock(
+        reinterpret_cast<unsigned char*>(encoded.data()),
+        reinterpret_cast<const unsigned char*>(bytes.data()),
+        static_cast<int>(bytes.size())
+    );
+    if (written != static_cast<int>(encoded_size))
+        throw std::runtime_error("Base64url encoding failed");
+
+    encoded.resize(encoded_size);
+
+    while (encoded.back() == '=')
+        encoded.pop_back();
+
+    for (char& c : encoded)
+    {
+        if (c == '+')
+            c = '-';
+        else if (c == '/')
+            c = '_';
+    }
+
+    return encoded;
+}
+
+/// @brief decode base64URL string
+/// @throw throw invalid_argument and length_error
+inline std::string base64url_decode_t(std::string_view encoded)
+{
+    if (encoded.empty())
+        return {};
+
+    const std::size_t remainder = encoded.size() % 4;
+    if (remainder == 1)
+        throw std::invalid_argument("Invalid Base64url length");
+
+    const std::size_t padding = (4 - remainder) % 4;
+    constexpr std::size_t max_input = std::numeric_limits<int>::max();
+    if (encoded.size() > max_input - padding)
+        throw std::length_error("Base64url input is too large");
+
+    std::string base64(encoded);
+    for (char& c : base64)
+    {
+        if (c == '-')
+            c = '+';
+        else if (c == '_')
+            c = '/';
+        else if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
+            throw std::invalid_argument("Invalid Base64url character");
+    }
+    base64.append(padding, '=');
+
+    // EVP_DecodeBlock counts the bytes corresponding to padding.
+    std::string bytes(3 * (base64.size() / 4), '\0');
+    const int written = EVP_DecodeBlock(
+        reinterpret_cast<unsigned char*>(bytes.data()),
+        reinterpret_cast<const unsigned char*>(base64.data()),
+        static_cast<int>(base64.size())
+    );
+    if (written < 0 || static_cast<std::size_t>(written) != bytes.size())
+        throw std::invalid_argument("Invalid Base64url encoding");
+
+    bytes.resize(bytes.size() - padding);
+
+    // Reject alternate spellings with nonzero unused bits.
+    if (base64url_encode_t(bytes) != encoded)
+        throw std::invalid_argument("Non-canonical Base64url encoding");
+
+    return bytes;
 }
 
 } // namespace my
