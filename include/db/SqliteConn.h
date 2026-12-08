@@ -254,7 +254,7 @@ inline bool SqliteConn::isValid()
 
 inline bool SqliteConn::transaction()
 {
-    return execute("BEGIN");
+    return execute("BEGIN IMMEDIATE");
 }
 
 inline bool SqliteConn::commit()
