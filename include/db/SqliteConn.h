@@ -230,8 +230,8 @@ inline bool SqliteConn::open(const std::string& path)
     int rc = sqlite3_open(path.c_str(), &conn_);
     if (SQLITE_OK != rc)
     {
-        lastError_ = Error::Other;
         close();
+        lastError_ = Error::Other;
         return false;
     }
     sqlite3_extended_result_codes(conn_, 1);

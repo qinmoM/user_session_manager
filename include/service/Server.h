@@ -11,7 +11,7 @@ class Server
 {
 public:
     Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAddr, unsigned int numSubThread);
-    ~Server();
+    ~Server() = default;
 
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;
