@@ -1,4 +1,6 @@
 #include "service/Server.h"
+#include "json.hpp"
+#include "qinmo/tool.h"
 
 namespace my
 {
@@ -7,6 +9,7 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
     : server_(loop, listenAddr, numSubThread, false)
     , routes_(RouteType::None)
 {
+    QINMO_DEBUG("construct");
     // set route
     routes_.add(Method::Post, "/api/auth/register", RouteType::Register);
     routes_.add(Method::Post, "/api/auth/login", RouteType::Login);
@@ -32,19 +35,88 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
     server_.setHeadersFunc(
         [this](Context& context)
         {
+            QINMO_DEBUG("header");
             routeResults_.getContext(context.conConnection()) = routes_.match(context.reqMethod(), context.reqPath());
+            QINMO_DEBUG("header end");
         });
     server_.setMessageFunc(
         [this](Context& context, qinmo::StringView sv)
         {
+            QINMO_DEBUG("message");
             bodys_.getContext(context.conConnection()).append(sv.data(), sv.size());
+            QINMO_DEBUG("message end");
         });
     server_.setCompleteFunc(
         [this](Context& context)
         {
+            QINMO_DEBUG("complete");
+            auto routeRes = routeResults_.getContext(context.conConnection());
+            // invalid request
+            if (!routeRes.isMatched() || RouteType::None == routeRes.getRoute())
+            {
+                context.resSetStateCode(StateCode::Code404);
+                context.resSetStateMessage("invalid path");
+                context.resSetLength(0);
+                context.resEnd();
+            }
+
+            context.resSetKeepAlive();
+            context.resSetStateCode(StateCode::Code200);
+            context.resSetStateMessage("ok");
+            // different route
+            switch (routeRes.getRoute())
+            {
+                case RouteType::Register: registerMessage(context); break;
+                case RouteType::Login: loginMessage(context); break;
+                case RouteType::Logout: logoutMessage(context); break;
+            }
+
             context.resEnd();
+            QINMO_DEBUG("end complete");
         });
+    QINMO_DEBUG("construct end");
 }
+
+
+
+void Server::registerMessage(Context& context)
+{
+    QINMO_DEBUG("register");
+    using json = nlohmann::json;
+    json js = json::parse(bodys_.getContext(context.conConnection()));
+
+    std::string email = js["email"];
+    for (char& c : email)
+        c = qinmo::toLower(c);
+
+    std::string password = js["password"];
+    std::string password_hash = argon2id_encoded_t(std::string(password.data(), password.size()));
+
+    User user;
+    user.email = email;
+    user.password_hash = password_hash;
+
+    bool ret = false;
+    if (!users_.insert(user, ret))
+    {
+        if (ret)
+            throw "Repeat email";
+        else
+            throw "Failed to insert";
+    }
+    QINMO_DEBUG("end");
+};
+
+void Server::loginMessage(Context& context)
+{
+    ;
+}
+
+void Server::logoutMessage(Context& context)
+{
+    ;
+}
+
 
 
 void Server::start()
