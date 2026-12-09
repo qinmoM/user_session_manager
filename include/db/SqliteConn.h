@@ -16,6 +16,17 @@ namespace my
 class SqliteConn
 {
 public:
+    enum class Error
+    {
+        None,
+        InvalidState,
+        PrepareFailed,
+        Constraint,
+        ExecuteFailed,
+        Other
+    };
+
+
     class Result
     {
     public:
@@ -94,6 +105,8 @@ public:
         conn.stmt_ = nullptr;
         hasResult_ = conn.hasResult_;
         conn.hasResult_ = nullptr;
+        lastError_ = conn.lastError_;
+        conn.lastError_ = Error::None;
     }
 
     SqliteConn& operator=(SqliteConn&& conn) noexcept
@@ -117,6 +130,8 @@ public:
             conn.stmt_ = nullptr;
             hasResult_ = conn.hasResult_;
             conn.hasResult_ = nullptr;
+            lastError_ = conn.lastError_;
+            conn.lastError_ = Error::None;
         }
         return *this;
     }
@@ -146,6 +161,7 @@ public:
     /// @return 0 if none exists
     unsigned long getInsertId();
     bool isValid();
+    Error getLastError() const;
 
 /*
         transaction
@@ -156,9 +172,12 @@ public:
     bool rollback();
 
 private:
+    void setErrorFromSqliteCode(int extCode);
+
     sqlite3* conn_ = nullptr;
     sqlite3_stmt* stmt_ = nullptr;
     std::shared_ptr<bool> hasResult_ = std::make_shared<bool>(false);
+    Error lastError_ = Error::None;
 };
 
 
@@ -185,25 +204,49 @@ inline void SqliteConn::close()
         sqlite3_close(conn_);
         conn_ = nullptr;
     }
+    lastError_ = Error::None;
+}
+
+inline void SqliteConn::setErrorFromSqliteCode(int extCode)
+{
+    if (extCode == SQLITE_CONSTRAINT
+        || extCode == SQLITE_CONSTRAINT_UNIQUE
+        || extCode == SQLITE_CONSTRAINT_PRIMARYKEY
+        || extCode == SQLITE_CONSTRAINT_FOREIGNKEY
+        || extCode == SQLITE_CONSTRAINT_NOTNULL
+    )
+        lastError_ = Error::Constraint;
+    else if (extCode == SQLITE_BUSY || extCode == SQLITE_LOCKED)
+        lastError_ = Error::Other;
+    else
+        lastError_ = Error::ExecuteFailed;
 }
 
 inline bool SqliteConn::open(const std::string& path)
 {
+    lastError_ = Error::None;
     close();
 
-    if (SQLITE_OK != sqlite3_open(path.c_str(), &conn_))
+    int rc = sqlite3_open(path.c_str(), &conn_);
+    if (SQLITE_OK != rc)
     {
+        lastError_ = Error::Other;
         close();
         return false;
     }
-
+    sqlite3_extended_result_codes(conn_, 1);
     return true;
 }
 
 inline bool SqliteConn::execute(const std::string& sql)
 {
+    lastError_ = Error::None;
+
     if (nullptr == conn_ || *hasResult_)
+    {
+        lastError_ = Error::InvalidState;
         return false;
+    }
 
     // drop any prepared statement left over from a previous query
     if (stmt_)
@@ -213,8 +256,12 @@ inline bool SqliteConn::execute(const std::string& sql)
     }
 
     sqlite3_stmt* stmt = nullptr;
-    if (SQLITE_OK != sqlite3_prepare_v2(conn_, sql.c_str(), -1, &stmt, nullptr))
+    int rc = sqlite3_prepare_v2(conn_, sql.c_str(), -1, &stmt, nullptr);
+    if (SQLITE_OK != rc)
+    {
+        lastError_ = Error::PrepareFailed;
         return false;
+    }
 
     // statements that produce rows (e.g. SELECT) are handed out via getResult()
     if (sqlite3_column_count(stmt) > 0)
@@ -223,15 +270,27 @@ inline bool SqliteConn::execute(const std::string& sql)
         return true;
     }
 
-    int rc = sqlite3_step(stmt);
+    rc = sqlite3_step(stmt);
+    if (rc != SQLITE_DONE)
+    {
+        int ext = sqlite3_extended_errcode(conn_);
+        setErrorFromSqliteCode(ext);
+        sqlite3_finalize(stmt);
+        return false;
+    }
+
     sqlite3_finalize(stmt);
-    return SQLITE_DONE == rc;
+    return true;
 }
 
 inline std::unique_ptr<SqliteConn::Result> SqliteConn::getResult()
 {
+    lastError_ = Error::None;
     if (nullptr == conn_ || *hasResult_ || nullptr == stmt_)
+    {
+        lastError_ = Error::InvalidState;
         return nullptr;
+    }
 
     sqlite3_stmt* stmt = stmt_;
     stmt_ = nullptr;
@@ -242,7 +301,10 @@ inline std::unique_ptr<SqliteConn::Result> SqliteConn::getResult()
 inline unsigned long SqliteConn::getInsertId()
 {
     if (nullptr == conn_)
+    {
+        lastError_ = Error::InvalidState;
         return 0;
+    }
 
     return static_cast<unsigned long>(sqlite3_last_insert_rowid(conn_));
 }
@@ -250,6 +312,11 @@ inline unsigned long SqliteConn::getInsertId()
 inline bool SqliteConn::isValid()
 {
     return nullptr != conn_;
+}
+
+inline SqliteConn::Error SqliteConn::getLastError() const
+{
+    return lastError_;
 }
 
 inline bool SqliteConn::transaction()
