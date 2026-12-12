@@ -9,30 +9,55 @@ namespace my
 class UserSessionModel
 {
 public:
-    bool insert(const User& user, UserSession& session, std::string& tokenBase64URL)
+    /// @note need user_id, token_hash
+    bool insert(UserSession& session)
     {
-        // get session token
-        std::string token = get_rand_bytes(32);
-        if (token.empty())
+        if (session.token_hash.empty())
             return false;
 
-        tokenBase64URL = base64url_encode_t(token);
-
+        // obtain connection
         auto conn = SqlitePool::getInstance().borrow();
         if (!conn || !conn->transaction())
             return false;
 
-        std::string sql = "select count(*) from user_sessions where user_id = " + std::to_string(user.id) + " and revoked_at is null and expires_at > current_timestamp;";
-        conn->execute(sql);
-        auto res = conn->getResult();
-        while (res->next())
+        auto rollback = [&]()
         {
-            res->getString();
-        }
+            if (!conn->rollback())
+                conn->close();
 
-        sql = "insert into user_sessions (user_id, token_hash, expires_at) values ("
-            + std::to_string(user.id) + ", " + sha256_t(token) + ", datetime('now', '+2 hours'));";
-        conn->execute(sql);
+            return false;
+        };
+
+        // obtain user's infomation
+        const std::string countSql = "select count(*) from user_sessions where user_id = ? "
+            "and revoked_at is null and expires_at > current_timestamp;";
+
+        if (!conn->execute(countSql, { std::to_string(session.user_id) }))
+            return rollback();
+
+        auto res = conn->getResult();
+        if (!res || !res->next())
+            return rollback();
+
+        // Apply any active-session count limit here, if required.
+        const auto activeSessionCount = res->getString();
+        res.reset();
+
+        if (!activeSessionCount)
+            return rollback();
+
+        // insert data
+        const std::string tokenHash(reinterpret_cast<const char*>(session.token_hash.data()), session.token_hash.size());
+        const std::string insertSql = "INSERT INTO user_sessions (user_id, token_hash, expires_at) "
+            "VALUES (?, CAST(? AS BLOB), datetime('now', '+2 hours'));";
+
+        if (!conn->execute(insertSql, { std::to_string(session.user_id), tokenHash }))
+            return rollback();
+
+        if (!conn->commit())
+            return rollback();
+
+        return true;
     }
 };
 } // namespace my

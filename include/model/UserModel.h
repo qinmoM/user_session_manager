@@ -14,12 +14,13 @@ public:
     {
         isEmailRepeat = false;
 
+        // obtain connection
         auto conn = SqlitePool::getInstance().borrow();
         if (!conn || !conn->transaction())
             return false;
 
+        // insert a data
         const std::string sql = R"(INSERT INTO users (email, password_hash) VALUES (?, ?);)";
-
         if (!conn->execute(sql, { user.email, user.password_hash }))
         {
             if (SqliteConn::Error::Constraint == conn->getLastError())
@@ -31,6 +32,7 @@ public:
             return false;
         }
 
+        // obtain inserted id
         user.id = conn->getInsertId();
         if (!user.id || !conn->commit())
         {
