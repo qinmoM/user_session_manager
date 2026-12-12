@@ -26,7 +26,7 @@ public:
         if (!res || !res->next())
             return false;
 
-        // obtain result
+        // obtain value
         auto id = res->getString();
         auto rowEmail = res->getString();
         auto passwordHash = res->getString();
@@ -38,6 +38,42 @@ public:
         // assignment
         try { user.id = std::stoll(*id); } catch (const std::exception&) { return false; }
         user.email = *rowEmail;
+        user.password_hash = *passwordHash;
+        user.created_at = *createdAt;
+        user.update_at = *updateAt;
+
+        return true;
+    }
+
+    bool queryById(uint64_t id, User& user)
+    {
+        // obtain connection
+        auto conn = SqlitePool::getInstance().borrow();
+        if (!conn)
+            return false;
+
+        // query the data
+        const std::string sql = "select id, email, password_hash, created_at, update_at from users where id = ?;";
+        if (!conn->execute(sql, { std::to_string(id) }))
+            return false;
+
+        // obtain result
+        auto result = conn->getResult();
+        if (!result || !result->next())
+            return false;
+
+        // obtain value
+        auto rowId = result->getString();
+        auto email = result->getString();
+        auto passwordHash = result->getString();
+        auto createdAt = result->getString();
+        auto updateAt = result->getString();
+        if (!rowId || !email || !passwordHash || !createdAt || !updateAt)
+            return false;
+
+        // assignment
+        try { user.id = std::stoll(*rowId); } catch (const std::exception&) { return false; }
+        user.email = *email;
         user.password_hash = *passwordHash;
         user.created_at = *createdAt;
         user.update_at = *updateAt;
