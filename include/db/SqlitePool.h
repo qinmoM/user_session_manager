@@ -35,7 +35,7 @@ private:
                 []()
                 {
                     SqliteConn conn;
-                    conn.open("../db/server.db");
+                    conn.open("../res/server.db");
                     return conn;
                 })
             .setFuncValidate(
