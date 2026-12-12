@@ -8,6 +8,7 @@
 #include <memory>
 #include <cstddef>
 #include <stdexcept>
+#include <limits>
 
 
 namespace my
@@ -23,7 +24,8 @@ public:
         PrepareFailed,
         Constraint,
         ExecuteFailed,
-        Other
+        Other,
+        BindFailed
     };
 
 
@@ -152,6 +154,11 @@ public:
 */
     /// @note must call `getResult()` after query(`select ...`)
     bool execute(const std::string& sql);
+    /// @brief execute SQL with text values bound to placeholders in index order
+    /// @note use ? placeholders for values, e.g. execute("SELECT * FROM users WHERE name = ?", {name})
+    /// @note SQL identifiers must be supplied by trusted application code
+    /// @note SELECT results are retrieved with getResult(), as with execute(sql)
+    bool execute(const std::string& sql, const std::vector<std::string>& parameters);
     /// @return a handle of result, return `nullptr` on failure
     /// @note cannot used after call the next `execute`
     /// @note the lifetime of the result must be shorter than `SqliteConn`
@@ -172,6 +179,7 @@ public:
     bool rollback();
 
 private:
+    bool executeImpl(const std::string& sql, const std::vector<std::string>* parameters);
     void setErrorFromSqliteCode(int extCode);
 
     sqlite3* conn_ = nullptr;
@@ -240,9 +248,20 @@ inline bool SqliteConn::open(const std::string& path)
 
 inline bool SqliteConn::execute(const std::string& sql)
 {
+    return executeImpl(sql, nullptr);
+}
+
+inline bool SqliteConn::execute(const std::string& sql, const std::vector<std::string>& parameters)
+{
+    return executeImpl(sql, &parameters);
+}
+
+inline bool SqliteConn::executeImpl(const std::string& sql, const std::vector<std::string>* parameters)
+{
     lastError_ = Error::None;
 
-    if (nullptr == conn_ || *hasResult_)
+    // check state
+    if (nullptr == conn_ || !hasResult_ || *hasResult_)
     {
         lastError_ = Error::InvalidState;
         return false;
@@ -259,8 +278,38 @@ inline bool SqliteConn::execute(const std::string& sql)
     int rc = sqlite3_prepare_v2(conn_, sql.c_str(), -1, &stmt, nullptr);
     if (SQLITE_OK != rc)
     {
+        sqlite3_finalize(stmt);
         lastError_ = Error::PrepareFailed;
         return false;
+    }
+
+    if (parameters)
+    {
+        if (parameters->size() != static_cast<std::size_t>(sqlite3_bind_parameter_count(stmt)))
+        {
+            sqlite3_finalize(stmt);
+            lastError_ = Error::BindFailed;
+            return false;
+        }
+
+        for (std::size_t i = 0; i < parameters->size(); ++i)
+        {
+            const std::string& value = (*parameters)[i];
+            if (value.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+            {
+                sqlite3_finalize(stmt);
+                lastError_ = Error::BindFailed;
+                return false;
+            }
+
+            rc = sqlite3_bind_text(stmt, static_cast<int>(i + 1), value.c_str(), static_cast<int>(value.size()), SQLITE_TRANSIENT);
+            if (rc != SQLITE_OK)
+            {
+                sqlite3_finalize(stmt);
+                lastError_ = Error::BindFailed;
+                return false;
+            }
+        }
     }
 
     // statements that produce rows (e.g. SELECT) are handed out via getResult()
