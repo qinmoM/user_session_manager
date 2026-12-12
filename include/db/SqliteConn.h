@@ -29,6 +29,34 @@ public:
     };
 
 
+    class Parameter
+    {
+    public:
+        Parameter(const std::string& text) : value_(text) {}
+
+        // Copies the bytes so the caller's buffer may be released before execute.
+        static Parameter blob(const void* data, std::size_t size)
+        {
+            if (!data && size != 0)
+                throw std::invalid_argument("SqliteConn::Parameter::blob: null data");
+
+            Parameter parameter("");
+            if (size != 0)
+                parameter.value_.assign(static_cast<const char*>(data), size);
+
+            parameter.isBlob_ = true;
+            return parameter;
+        }
+
+    private:
+        friend class SqliteConn;
+
+
+        std::string value_;
+        bool isBlob_ = false;
+    };
+
+
     class Result
     {
     public:
@@ -159,6 +187,8 @@ public:
     /// @note SQL identifiers must be supplied by trusted application code
     /// @note SELECT results are retrieved with getResult(), as with execute(sql)
     bool execute(const std::string& sql, const std::vector<std::string>& parameters);
+    /// @brief bind mixed text and binary values in placeholder index order
+    bool execute(const std::string& sql, const std::vector<Parameter>& parameters);
     /// @return a handle of result, return `nullptr` on failure
     /// @note cannot used after call the next `execute`
     /// @note the lifetime of the result must be shorter than `SqliteConn`
@@ -179,7 +209,7 @@ public:
     bool rollback();
 
 private:
-    bool executeImpl(const std::string& sql, const std::vector<std::string>* parameters);
+    bool executeImpl(const std::string& sql, const std::vector<Parameter>* parameters);
     void setErrorFromSqliteCode(int extCode);
 
     sqlite3* conn_ = nullptr;
@@ -253,14 +283,22 @@ inline bool SqliteConn::execute(const std::string& sql)
 
 inline bool SqliteConn::execute(const std::string& sql, const std::vector<std::string>& parameters)
 {
+    std::vector<Parameter> values;
+    values.reserve(parameters.size());
+    for (const auto& parameter : parameters)
+        values.emplace_back(parameter);
+    return execute(sql, values);
+}
+
+inline bool SqliteConn::execute(const std::string& sql, const std::vector<Parameter>& parameters)
+{
     return executeImpl(sql, &parameters);
 }
 
-inline bool SqliteConn::executeImpl(const std::string& sql, const std::vector<std::string>* parameters)
+inline bool SqliteConn::executeImpl(const std::string& sql, const std::vector<Parameter>* parameters)
 {
     lastError_ = Error::None;
 
-    // check state
     if (nullptr == conn_ || !hasResult_ || *hasResult_)
     {
         lastError_ = Error::InvalidState;
@@ -294,7 +332,8 @@ inline bool SqliteConn::executeImpl(const std::string& sql, const std::vector<st
 
         for (std::size_t i = 0; i < parameters->size(); ++i)
         {
-            const std::string& value = (*parameters)[i];
+            const Parameter& parameter = (*parameters)[i];
+            const std::string& value = parameter.value_;
             if (value.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
             {
                 sqlite3_finalize(stmt);
@@ -302,7 +341,11 @@ inline bool SqliteConn::executeImpl(const std::string& sql, const std::vector<st
                 return false;
             }
 
-            rc = sqlite3_bind_text(stmt, static_cast<int>(i + 1), value.c_str(), static_cast<int>(value.size()), SQLITE_TRANSIENT);
+            if (parameter.isBlob_)
+                rc = sqlite3_bind_blob(stmt, static_cast<int>(i + 1), value.c_str(), static_cast<int>(value.size()), SQLITE_TRANSIENT);
+            else
+                rc = sqlite3_bind_text(stmt, static_cast<int>(i + 1), value.c_str(), static_cast<int>(value.size()), SQLITE_TRANSIENT);
+
             if (rc != SQLITE_OK)
             {
                 sqlite3_finalize(stmt);
