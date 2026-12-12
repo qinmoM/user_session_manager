@@ -127,44 +127,9 @@ public:
     SqliteConn(const SqliteConn&) = delete;
     SqliteConn& operator=(const SqliteConn&) = delete;
 
-    SqliteConn(SqliteConn&& conn) noexcept
-    {
-        conn_ = conn.conn_;
-        conn.conn_ = nullptr;
-        stmt_ = conn.stmt_;
-        conn.stmt_ = nullptr;
-        hasResult_ = conn.hasResult_;
-        conn.hasResult_ = nullptr;
-        lastError_ = conn.lastError_;
-        conn.lastError_ = Error::None;
-    }
+    SqliteConn(SqliteConn&& conn) noexcept;
 
-    SqliteConn& operator=(SqliteConn&& conn) noexcept
-    {
-        if (this != &conn)
-        {
-            if (stmt_)
-            {
-                sqlite3_finalize(stmt_);
-                stmt_ = nullptr;
-            }
-            if (conn_)
-            {
-                sqlite3_close(conn_);
-                conn_ = nullptr;
-            }
-
-            conn_ = conn.conn_;
-            conn.conn_ = nullptr;
-            stmt_ = conn.stmt_;
-            conn.stmt_ = nullptr;
-            hasResult_ = conn.hasResult_;
-            conn.hasResult_ = nullptr;
-            lastError_ = conn.lastError_;
-            conn.lastError_ = Error::None;
-        }
-        return *this;
-    }
+    SqliteConn& operator=(SqliteConn&& conn) noexcept;
 
 public:
 /*
@@ -182,12 +147,10 @@ public:
 */
     /// @note must call `getResult()` after query(`select ...`)
     bool execute(const std::string& sql);
-    /// @brief execute SQL with text values bound to placeholders in index order
+    /// @brief bind mixed text and binary values in placeholder index order
     /// @note use ? placeholders for values, e.g. execute("SELECT * FROM users WHERE name = ?", {name})
     /// @note SQL identifiers must be supplied by trusted application code
     /// @note SELECT results are retrieved with getResult(), as with execute(sql)
-    bool execute(const std::string& sql, const std::vector<std::string>& parameters);
-    /// @brief bind mixed text and binary values in placeholder index order
     bool execute(const std::string& sql, const std::vector<Parameter>& parameters);
     /// @return a handle of result, return `nullptr` on failure
     /// @note cannot used after call the next `execute`
@@ -228,6 +191,47 @@ inline SqliteConn::~SqliteConn()
 {
     close();
 }
+
+inline SqliteConn::SqliteConn(SqliteConn&& conn) noexcept
+{
+    conn_ = conn.conn_;
+    conn.conn_ = nullptr;
+    stmt_ = conn.stmt_;
+    conn.stmt_ = nullptr;
+    hasResult_ = conn.hasResult_;
+    conn.hasResult_ = nullptr;
+    lastError_ = conn.lastError_;
+    conn.lastError_ = Error::None;
+}
+
+SqliteConn& SqliteConn::operator=(SqliteConn&& conn) noexcept
+{
+    if (this != &conn)
+    {
+        if (stmt_)
+        {
+            sqlite3_finalize(stmt_);
+            stmt_ = nullptr;
+        }
+        if (conn_)
+        {
+            sqlite3_close(conn_);
+            conn_ = nullptr;
+        }
+
+        conn_ = conn.conn_;
+        conn.conn_ = nullptr;
+        stmt_ = conn.stmt_;
+        conn.stmt_ = nullptr;
+        hasResult_ = conn.hasResult_;
+        conn.hasResult_ = nullptr;
+        lastError_ = conn.lastError_;
+        conn.lastError_ = Error::None;
+    }
+    return *this;
+}
+
+
 
 inline void SqliteConn::close()
 {
@@ -281,15 +285,6 @@ inline bool SqliteConn::execute(const std::string& sql)
     return executeImpl(sql, nullptr);
 }
 
-inline bool SqliteConn::execute(const std::string& sql, const std::vector<std::string>& parameters)
-{
-    std::vector<Parameter> values;
-    values.reserve(parameters.size());
-    for (const auto& parameter : parameters)
-        values.emplace_back(parameter);
-    return execute(sql, values);
-}
-
 inline bool SqliteConn::execute(const std::string& sql, const std::vector<Parameter>& parameters)
 {
     return executeImpl(sql, &parameters);
@@ -313,33 +308,28 @@ inline bool SqliteConn::executeImpl(const std::string& sql, const std::vector<Pa
     }
 
     sqlite3_stmt* stmt = nullptr;
-    int rc = sqlite3_prepare_v2(conn_, sql.c_str(), -1, &stmt, nullptr);
-    if (SQLITE_OK != rc)
+    auto errorExit = [&](Error code)
     {
         sqlite3_finalize(stmt);
-        lastError_ = Error::PrepareFailed;
+        lastError_ = code;
         return false;
-    }
+    };
+
+    int rc = sqlite3_prepare_v2(conn_, sql.c_str(), -1, &stmt, nullptr);
+    if (SQLITE_OK != rc)
+        return errorExit(Error::PrepareFailed);
 
     if (parameters)
     {
         if (parameters->size() != static_cast<std::size_t>(sqlite3_bind_parameter_count(stmt)))
-        {
-            sqlite3_finalize(stmt);
-            lastError_ = Error::BindFailed;
-            return false;
-        }
+            return errorExit(Error::BindFailed);
 
         for (std::size_t i = 0; i < parameters->size(); ++i)
         {
             const Parameter& parameter = (*parameters)[i];
             const std::string& value = parameter.value_;
             if (value.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
-            {
-                sqlite3_finalize(stmt);
-                lastError_ = Error::BindFailed;
-                return false;
-            }
+                return errorExit(Error::BindFailed);
 
             if (parameter.isBlob_)
                 rc = sqlite3_bind_blob(stmt, static_cast<int>(i + 1), value.c_str(), static_cast<int>(value.size()), SQLITE_TRANSIENT);
@@ -347,11 +337,7 @@ inline bool SqliteConn::executeImpl(const std::string& sql, const std::vector<Pa
                 rc = sqlite3_bind_text(stmt, static_cast<int>(i + 1), value.c_str(), static_cast<int>(value.size()), SQLITE_TRANSIENT);
 
             if (rc != SQLITE_OK)
-            {
-                sqlite3_finalize(stmt);
-                lastError_ = Error::BindFailed;
-                return false;
-            }
+                return errorExit(Error::BindFailed);
         }
     }
 
