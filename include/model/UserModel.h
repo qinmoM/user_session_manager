@@ -12,13 +12,15 @@ public:
     /// @note need email, password; return id
     int insert(User& user, bool& isEmailRepeat)
     {
+        isEmailRepeat = false;
+
         auto conn = SqlitePool::getInstance().borrow();
         if (!conn || !conn->transaction())
             return false;
 
-        // std::string sql = "select count(*) from user_sessions where user_id = ? and revoked_at is null and expires_at > current_timestamp;";
-        std::string sql = "insert into users (email, password_hash) values ('" + user.email + "', '" + user.password_hash + "');";
-        if (!conn->execute(sql))
+        const std::string sql = R"(INSERT INTO users (email, password_hash) VALUES (?, ?);)";
+
+        if (!conn->execute(sql, { user.email, user.password_hash }))
         {
             if (SqliteConn::Error::Constraint == conn->getLastError())
                 isEmailRepeat = true;
