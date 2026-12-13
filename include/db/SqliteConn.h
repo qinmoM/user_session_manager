@@ -128,7 +128,6 @@ public:
     SqliteConn& operator=(const SqliteConn&) = delete;
 
     SqliteConn(SqliteConn&& conn) noexcept;
-
     SqliteConn& operator=(SqliteConn&& conn) noexcept;
 
 public:
@@ -204,7 +203,7 @@ inline SqliteConn::SqliteConn(SqliteConn&& conn) noexcept
     conn.lastError_ = Error::None;
 }
 
-SqliteConn& SqliteConn::operator=(SqliteConn&& conn) noexcept
+inline SqliteConn& SqliteConn::operator=(SqliteConn&& conn) noexcept
 {
     if (this != &conn)
     {
