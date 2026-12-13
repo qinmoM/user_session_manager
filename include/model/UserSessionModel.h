@@ -10,7 +10,7 @@ class UserSessionModel
 {
 public:
     /// @note need user_id, token_hash
-    bool insert(UserSession& session)
+    bool insert(UserSession& session, int& activeSessionNum)
     {
         if (session.token_hash.empty())
             return false;
@@ -57,6 +57,7 @@ public:
         if (!conn->commit())
             return rollback();
 
+        activeSessionNum = std::stoi(*activeSessionCount);
         return true;
     }
 };
