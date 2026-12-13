@@ -85,18 +85,21 @@ void Server::registerMessage(Context& context)
     using json = nlohmann::json;
     json js = json::parse(bodys_.getContext(context.conConnection()));
 
+    // email to lower
     std::string email = js["email"];
     for (char& c : email)
         c = qinmo::toLower(c);
 
+    // calculate password_hash using argon2id
     std::string password = js["password"];
     std::string password_hash = argon2id_encoded_t(std::string(password.data(), password.size()));
 
     User user;
     user.email = email;
     user.password_hash = password_hash;
-
     bool ret = false;
+
+    // insert a user in database
     if (!users_.insert(user, ret))
     {
         if (ret)
@@ -109,7 +112,65 @@ void Server::registerMessage(Context& context)
 
 void Server::loginMessage(Context& context)
 {
-    ;
+    QINMO_DEBUG("in login");
+    using json = nlohmann::json;
+
+    // parse and check params
+    json js;
+    try { js = json::parse(bodys_.getContext(context.conConnection())); }
+    catch (const json::exception&)
+    {
+        // 400 Bad Request
+        context.conClose();
+        throw std::runtime_error("json parse failed");
+    }
+    std::string email = js["email"];
+    std::string password = js["password"];
+    for (char& c : email)
+        c = qinmo::toLower(c);
+
+    // if (email.empty() || password.empty())
+
+    // query user's id
+    User user;
+    if (!users_.queryByEmail(email, user))
+    {
+        QINMO_DEBUG("email false : ", email.size(), ", ", email);
+        context.conClose();
+        return;
+    }
+
+    // verify password
+    if (!argon2id_verify_t(user.password_hash, password))
+    {
+        QINMO_DEBUG("password error : ", password);
+        context.conClose();
+        return;
+    }
+
+    // generate token and hash
+    std::string token = get_rand_bytes(32);
+    std::string tokenHash = sha256_t(token);
+
+    // insert session
+    UserSession session;
+    int num;
+    session.user_id = user.id;
+    std::copy(token.begin(), token.end(), session.token_hash.begin());
+    if (!sessions_.insert(session, num))
+    {
+        QINMO_DEBUG("insert error");
+        context.conClose();
+        return;
+    }
+
+    json response;
+    response["token"] = base64url_encode_t(token);
+    std::string str = response.dump();
+
+    context.resSetLength(str.size());
+    if (!context.resSend(str))
+        QINMO_DEBUG("send failed. ", str);
 }
 
 void Server::logoutMessage(Context& context)
