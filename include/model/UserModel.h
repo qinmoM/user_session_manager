@@ -17,7 +17,7 @@ public:
             return false;
 
         // query the data
-        const std::string sql = R"(select id, email, password_hash, created_at, update_at from users where email = ? limit 1;)";
+        const std::string sql = R"(select id, email, password_hash, created_at, updated_at from users where email = ? limit 1;)";
         if (!conn->execute(sql, { email }))
             return false;
 
