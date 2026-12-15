@@ -71,8 +71,10 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
                 case RouteType::Logout: logoutMessage(context); break;
             }
 
-            context.resEnd();
-            QINMO_DEBUG("end complete");
+            if (context.resEnd())
+                QINMO_DEBUG("end complete");
+            else
+                QINMO_DEBUG("failed end");
         });
     QINMO_DEBUG("construct end");
 }
