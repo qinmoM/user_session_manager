@@ -2,6 +2,7 @@
 
 #include "model/UserModel.h"
 #include "model/UserSessionModel.h"
+#include "json.hpp"
 #include <qinmo/net.h>
 
 namespace my
@@ -27,9 +28,16 @@ private:
         None,
         Register,
         Login,
-        Logout
+        Logout,
+        Index
     };
 
+    enum class ResultCode
+    {
+        Success = 0     // ok
+    };
+
+    using json = nlohmann::json;
     using Context = qinmo::net::http::Context;
     template <typename T>
     using Contexts = qinmo::net::Contexts<T>;
@@ -44,6 +52,10 @@ private:
     void registerMessage(Context& context);
     void loginMessage(Context& context);
     void logoutMessage(Context& context);
+    void indexMessage(Context& context);
+
+    void sendJson(Context& context, StateCode stateCode, ResultCode code, qinmo::StringView message, const json& data);
+    void handleInvalid(Context& context);
 
     HttpServer server_;
     RouteRules routes_;

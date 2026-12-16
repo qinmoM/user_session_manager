@@ -1,5 +1,4 @@
 #include "service/Server.h"
-#include "json.hpp"
 #include "qinmo/tool.h"
 
 namespace my
@@ -10,7 +9,9 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
     , routes_(RouteType::None)
 {
     QINMO_DEBUG("construct");
+
     // set route
+    routes_.add(Method::Get, "/", RouteType::Index);
     routes_.add(Method::Post, "/api/auth/register", RouteType::Register);
     routes_.add(Method::Post, "/api/auth/login", RouteType::Login);
     routes_.add(Method::Post, "/api/auth/logout", RouteType::Logout);
@@ -53,29 +54,27 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
             auto routeRes = routeResults_.getContext(context.conConnection());
             // invalid request
             if (!routeRes.isMatched() || RouteType::None == routeRes.getRoute())
-            {
-                context.resSetStateCode(StateCode::Code404);
-                context.resSetStateMessage("invalid path");
-                context.resSetLength(0);
-                context.resEnd();
-            }
+                return handleInvalid(context);
 
             context.resSetKeepAlive();
             context.resSetStateCode(StateCode::Code200);
             context.resSetStateMessage("ok");
+
             // different route
             switch (routeRes.getRoute())
             {
                 case RouteType::Register: registerMessage(context); break;
                 case RouteType::Login: loginMessage(context); break;
                 case RouteType::Logout: logoutMessage(context); break;
+                case RouteType::Index: indexMessage(context); break;
             }
 
             if (context.resEnd())
                 QINMO_DEBUG("end complete");
             else
-                QINMO_DEBUG("failed end");
+                return handleInvalid(context);
         });
+
     QINMO_DEBUG("construct end");
 }
 
@@ -83,8 +82,9 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
 
 void Server::registerMessage(Context& context)
 {
-    QINMO_DEBUG("register");
-    using json = nlohmann::json;
+    QINMO_DEBUG("in register");
+
+    // parse json
     json js = json::parse(bodys_.getContext(context.conConnection()));
 
     // email to lower
@@ -94,7 +94,9 @@ void Server::registerMessage(Context& context)
 
     // calculate password_hash using argon2id
     std::string password = js["password"];
-    std::string password_hash = argon2id_encoded_t(std::string(password.data(), password.size()));
+    std::string password_hash = argon2id_encoded(std::string(password.data(), password.size()));
+    if (password_hash.empty())
+        return handleInvalid(context);
 
     User user;
     user.email = email;
@@ -107,15 +109,15 @@ void Server::registerMessage(Context& context)
         if (ret)
             throw "Repeat email";
         else
-            throw "Failed to insert";
+            return handleInvalid(context);
     }
-    QINMO_DEBUG("end");
+
+    QINMO_DEBUG("end register");
 };
 
 void Server::loginMessage(Context& context)
 {
     QINMO_DEBUG("in login");
-    using json = nlohmann::json;
 
     // parse and check params
     json js;
@@ -136,48 +138,75 @@ void Server::loginMessage(Context& context)
     // query user's id
     User user;
     if (!users_.queryByEmail(email, user))
-    {
-        QINMO_DEBUG("email false : ", email.size(), ", ", email);
-        context.conClose();
-        return;
-    }
+        return handleInvalid(context);
 
     // verify password
-    if (!argon2id_verify_t(user.password_hash, password))
-    {
-        QINMO_DEBUG("password error : ", password);
-        context.conClose();
-        return;
-    }
+    if (!argon2id_verify(user.password_hash, password))
+        return handleInvalid(context);
 
     // generate token and hash
     std::string token = get_rand_bytes(32);
-    std::string tokenHash = sha256_t(token);
+    std::string tokenHash = sha256(token);
+    if (token.empty() || tokenHash.empty())
+        return handleInvalid(context);
 
     // insert session
     UserSession session;
     int num;
     session.user_id = user.id;
-    std::copy(token.begin(), token.end(), session.token_hash.begin());
+    std::copy(tokenHash.begin(), tokenHash.end(), session.token_hash.begin());
     if (!sessions_.insert(session, num))
-    {
-        QINMO_DEBUG("insert error");
-        context.conClose();
-        return;
-    }
+        return handleInvalid(context);
 
-    json response;
-    response["token"] = base64url_encode_t(token);
-    std::string str = response.dump();
+    // json response;
+    // response["token"] = base64url_encode_t(token);
+    // std::string str = response.dump();
 
-    context.resSetLength(str.size());
-    if (!context.resSend(str))
-        QINMO_DEBUG("send failed. ", str);
+    // context.resSetHeader();
+    // context.resSetLength(str.size());
+    // if (!context.resSend(str))
+    //     return handleInvalid(context);
+
+    json data;
+    data["token"] = base64url_encode_t(token);
+    sendJson(context, StateCode::Code200, ResultCode::Success, "success", data);
+
+    QINMO_DEBUG("end login");
 }
 
 void Server::logoutMessage(Context& context)
 {
     ;
+}
+
+void Server::indexMessage(Context& context)
+{
+    ;
+}
+
+
+
+void Server::sendJson(Context& context, StateCode stateCode, ResultCode code, qinmo::StringView message, const json& data)
+{
+    json response;
+    response["code"] = static_cast<int>(code);
+    response["message"] = std::string(message.data(), message.size());
+    response["data"] = data;
+
+    std::string res = response.dump();
+    if (!context.resSetLength(res.size()) || !context.resSetStateCode(stateCode) || !context.resSend(res))
+        handleInvalid(context);
+}
+
+void Server::handleInvalid(Context& context)
+{
+    QINMO_DEBUG("send invalid response");
+
+    if (context.resSetStateCode(StateCode::Code404) && context.resSetLength(0) && context.resEnd())
+        return;
+
+    QINMO_DEBUG("failed to send, close connection");
+    return context.conClose();
 }
 
 
