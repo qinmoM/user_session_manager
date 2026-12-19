@@ -34,11 +34,13 @@ private:
 
     enum class ResultCode
     {
-        Success = 0     // ok
+        Success = 0,            // ok
+        EmailRegistered = 1,    // email has been registered
     };
 
     using json = nlohmann::json;
     using Context = qinmo::net::http::Context;
+    using Error = Context::Error;
     template <typename T>
     using Contexts = qinmo::net::Contexts<T>;
     using Method = qinmo::net::http::Method;

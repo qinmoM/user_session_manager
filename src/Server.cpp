@@ -57,8 +57,6 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
                 return handleInvalid(context);
 
             context.resSetKeepAlive();
-            context.resSetStateCode(StateCode::Code200);
-            context.resSetStateMessage("ok");
 
             // different route
             switch (routeRes.getRoute())
@@ -69,10 +67,18 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
                 case RouteType::Index: indexMessage(context); break;
             }
 
-            if (context.resEnd())
-                QINMO_DEBUG("end complete");
-            else
-                return handleInvalid(context);
+            if (!context.resEnd())
+            {
+                switch (context.resLastError())
+                {
+                    case Error:::
+                        /* code */
+                        break;
+                    
+                    default:
+                        break;
+                }
+            }
         });
 
     QINMO_DEBUG("construct end");
@@ -106,10 +112,10 @@ void Server::registerMessage(Context& context)
     // insert a user in database
     if (!users_.insert(user, ret))
     {
-        if (ret)
-            throw "Repeat email";
-        else
+        if (!ret)
             return handleInvalid(context);
+
+        sendJson(context, StateCode::Code409, ResultCode::EmailRegistered, "email already exists", nullptr);
     }
 
     QINMO_DEBUG("end register");
@@ -158,15 +164,7 @@ void Server::loginMessage(Context& context)
     if (!sessions_.insert(session, num))
         return handleInvalid(context);
 
-    // json response;
-    // response["token"] = base64url_encode_t(token);
-    // std::string str = response.dump();
-
-    // context.resSetHeader();
-    // context.resSetLength(str.size());
-    // if (!context.resSend(str))
-    //     return handleInvalid(context);
-
+    // send json to client
     json data;
     data["token"] = base64url_encode_t(token);
     sendJson(context, StateCode::Code200, ResultCode::Success, "success", data);
@@ -192,17 +190,22 @@ void Server::sendJson(Context& context, StateCode stateCode, ResultCode code, qi
     response["code"] = static_cast<int>(code);
     response["message"] = std::string(message.data(), message.size());
     response["data"] = data;
-
     std::string res = response.dump();
-    if (!context.resSetLength(res.size()) || !context.resSetStateCode(stateCode) || !context.resSend(res))
+
+    if (!context.resSetStateCode(stateCode) ||
+        !context.resSetHeader("Content-Type", "application/json; charset=utf-8") ||
+        !context.resSetLength(res.size()) ||
+        !context.resSend(res) )
+    {
         handleInvalid(context);
+    }
 }
 
 void Server::handleInvalid(Context& context)
 {
     QINMO_DEBUG("send invalid response");
 
-    if (context.resSetStateCode(StateCode::Code404) && context.resSetLength(0) && context.resEnd())
+    if (context.resSetStateCode(StateCode::Code500) && context.resSetLength(0))
         return;
 
     QINMO_DEBUG("failed to send, close connection");
