@@ -68,17 +68,7 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
             }
 
             if (!context.resEnd())
-            {
-                switch (context.resLastError())
-                {
-                    case Error:::
-                        /* code */
-                        break;
-                    
-                    default:
-                        break;
-                }
-            }
+                context.conClose();
         });
 
     QINMO_DEBUG("construct end");
@@ -131,8 +121,7 @@ void Server::loginMessage(Context& context)
     catch (const json::exception&)
     {
         // 400 Bad Request
-        context.conClose();
-        throw std::runtime_error("json parse failed");
+        return sendJson(context, StateCode::Code400, ResultCode::FailedParseformat, "failed to parse json", nullptr);
     }
     std::string email = js["email"];
     std::string password = js["password"];
