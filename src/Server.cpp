@@ -147,17 +147,21 @@ void Server::loginMessage(Context& context)
 
     // insert session
     UserSession session;
+    if (tokenHash.size() != session.token_hash.size())
+        return handleInvalid(context);
+
     int num;
     session.user_id = user.id;
     std::copy(tokenHash.begin(), tokenHash.end(), session.token_hash.begin());
     if (!sessions_.insert(session, num))
         return handleInvalid(context);
 
-    // send json to client
-    json data;
-    data["token"] = base64url_encode_t(token);
-    sendJson(context, StateCode::Code200, ResultCode::Success, "success", data);
+    // set cookie in current context
+    if (!setCookie(context, base64url_encode_t(token)))
+        return handleInvalid(context);
 
+    // send json to client
+    sendJson(context, StateCode::Code200, ResultCode::Success, "success", nullptr);
     QINMO_DEBUG("end login");
 }
 
@@ -199,6 +203,11 @@ void Server::handleInvalid(Context& context)
 
     QINMO_DEBUG("failed to send, close connection");
     return context.conClose();
+}
+
+bool Server::setCookie(Context& context, const std::string& base64url)
+{
+    return context.resSetHeader("Set-Cookie", "session_token=" + base64url + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400");
 }
 
 
