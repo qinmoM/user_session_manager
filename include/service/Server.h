@@ -60,7 +60,7 @@ private:
     void logoutMessage(Context& context);
     void indexMessage(Context& context);
 
-    void sendHtml(Context& context, StateCode stateCode, ResultCode code, qinmo::StringView message, qinmo::StringView path);
+    void sendHtml(Context& context, StateCode stateCode, qinmo::StringView path);
     void sendJson(Context& context, StateCode stateCode, ResultCode code, qinmo::StringView message, const json& data);
     void sendJsonInternalError(Context& context);
     void sendJsonInvalid(Context& context);

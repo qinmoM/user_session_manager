@@ -37,6 +37,7 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
         [this](Context& context)
         {
             QINMO_DEBUG("header");
+            bodys_.getContext(context.conConnection()).clear();
             routeResults_.getContext(context.conConnection()) = routes_.match(context.reqMethod(), context.reqPath());
             QINMO_DEBUG("header end");
         });
@@ -79,10 +80,11 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
 
 void Server::registerMessage(Context& context)
 {
-    QINMO_DEBUG("in register");
+    auto body = bodys_.getContext(context.conConnection());
+    QINMO_DEBUG("in register : ", body);
 
     // parse json
-    json js = json::parse(bodys_.getContext(context.conConnection()), nullptr, false);
+    json js = json::parse(body, nullptr, false);
     if (js.is_discarded())
         return sendJson(context, StateCode::Code400, ResultCode::FailedParseformat, "failed to parse format", nullptr);
 
@@ -115,9 +117,11 @@ void Server::registerMessage(Context& context)
         if (!ret)
             return sendJsonInternalError(context);
 
-        sendJson(context, StateCode::Code409, ResultCode::EmailRegistered, "email already exists", nullptr);
+        return sendJson(context, StateCode::Code409, ResultCode::EmailRegistered, "email already exists", nullptr);
     }
 
+    // send json to client
+    sendJson(context, StateCode::Code200, ResultCode::Success, "success", nullptr);
     QINMO_DEBUG("end register");
 };
 
@@ -148,17 +152,15 @@ void Server::loginMessage(Context& context)
     User user;
     if (!users_.queryByEmail(email, user))
     {
-        sendJson(context, StateCode::Code401, ResultCode::IncorrectEmailOrPassword, "invaild email or password", nullptr);
         QINMO_DEBUG("email is non-exists, ", user.email);
-        return;
+        return sendJson(context, StateCode::Code401, ResultCode::IncorrectEmailOrPassword, "invaild email or password", nullptr);
     }
 
     // verify password
     if (!argon2id_verify(user.password_hash, password))
     {
-        sendJson(context, StateCode::Code401, ResultCode::IncorrectEmailOrPassword, "invaild email or password", nullptr);
         QINMO_DEBUG("incorrect password");
-        return;
+        return sendJson(context, StateCode::Code401, ResultCode::IncorrectEmailOrPassword, "invaild email or password", nullptr);
     }
 
     // generate token and hash
@@ -194,12 +196,12 @@ void Server::logoutMessage(Context& context)
 
 void Server::indexMessage(Context& context)
 {
-    ;
+    sendHtml(context, StateCode::Code200, "/index.html");
 }
 
 
 
-void Server::sendHtml(Context& context, StateCode stateCode, ResultCode code, qinmo::StringView message, qinmo::StringView path)
+void Server::sendHtml(Context& context, StateCode stateCode, qinmo::StringView path)
 {
     std::string str;
     std::ifstream fs("../res" + path.to_string(), std::ios::in);
