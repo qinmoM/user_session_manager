@@ -121,7 +121,7 @@ void Server::loginMessage(Context& context)
     catch (const json::exception&)
     {
         // 400 Bad Request
-        return sendJson(context, StateCode::Code400, ResultCode::FailedParseformat, "failed to parse json", nullptr);
+        return sendJson(context, StateCode::Code400, ResultCode::FailedParseformat, "failed to parse format", nullptr);
     }
     std::string email = js["email"];
     std::string password = js["password"];
@@ -133,11 +133,19 @@ void Server::loginMessage(Context& context)
     // query user's id
     User user;
     if (!users_.queryByEmail(email, user))
-        return handleInvalid(context);
+    {
+        sendJson(context, StateCode::Code401, ResultCode::IncorrectEmailOrPassword, "invaild email or password", nullptr);
+        QINMO_DEBUG("email is non-exists");
+        return;
+    }
 
     // verify password
     if (!argon2id_verify(user.password_hash, password))
-        return handleInvalid(context);
+    {
+        sendJson(context, StateCode::Code401, ResultCode::IncorrectEmailOrPassword, "invaild email or password", nullptr);
+        QINMO_DEBUG("incorrect password");
+        return;
+    }
 
     // generate token and hash
     std::string token = get_rand_bytes(32);
@@ -162,7 +170,7 @@ void Server::loginMessage(Context& context)
 
     // send json to client
     sendJson(context, StateCode::Code200, ResultCode::Success, "success", nullptr);
-    QINMO_DEBUG("end login");
+    QINMO_DEBUG("login successful");
 }
 
 void Server::logoutMessage(Context& context)

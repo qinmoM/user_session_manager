@@ -34,9 +34,10 @@ private:
 
     enum class ResultCode
     {
-        Success = 0,            // ok
-        FailedParseformat = 1,  // failed to parse format
-        EmailRegistered = 2,    // email has been registered
+        Success = 0,                    // ok
+        FailedParseformat = 1,          // failed to parse format
+        EmailRegistered = 2,            // email has been registered
+        IncorrectEmailOrPassword = 3    // incorrect email or password
     };
 
     using json = nlohmann::json;
