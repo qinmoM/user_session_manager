@@ -35,9 +35,10 @@ private:
     enum class ResultCode
     {
         Success = 0,                    // ok
-        FailedParseformat = 1,          // failed to parse format
-        EmailRegistered = 2,            // email has been registered
-        IncorrectEmailOrPassword = 3    // incorrect email or password
+        InvalidRequest = 1,             // invalid request
+        FailedParseformat = 2,          // failed to parse format
+        EmailRegistered = 3,            // email has been registered
+        IncorrectEmailOrPassword = 4    // incorrect email or password
     };
 
     using json = nlohmann::json;
@@ -59,7 +60,8 @@ private:
     void indexMessage(Context& context);
 
     void sendJson(Context& context, StateCode stateCode, ResultCode code, qinmo::StringView message, const json& data);
-    void handleInvalid(Context& context);
+    void sendJsonInternalError(Context& context);
+    void sendJsonInvalid(Context& context);
     bool setCookie(Context& context, const std::string& base64url);
 
     HttpServer server_;
