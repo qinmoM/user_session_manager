@@ -28,7 +28,7 @@ inline std::string get_rand_bytes(std::size_t byte)
 /// @return returns a 32-byte SHA-256 result on success; otherwise returns an empty string
 inline std::string sha256(qinmo::StringView sv)
 {
-    std::string res(36, '\0');
+    std::string res(32, '\0');
     std::size_t digest_size = 0;
     int ret = EVP_Q_digest(NULL, "SHA256", NULL, sv.data(), sv.size(), reinterpret_cast<unsigned char*>(&res[0]), &digest_size);
     if (1 != ret || 32 != digest_size)
