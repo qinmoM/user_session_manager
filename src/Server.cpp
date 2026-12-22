@@ -57,6 +57,7 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
                 return sendJsonInvalid(context);
 
             context.resSetKeepAlive();
+            context.resSetHeader("Cache-Control", "no-store");
 
             // different route
             switch (routeRes.getRoute())
@@ -197,6 +198,35 @@ void Server::indexMessage(Context& context)
 }
 
 
+
+void Server::sendHtml(Context& context, StateCode stateCode, ResultCode code, qinmo::StringView message, qinmo::StringView path)
+{
+    std::string str;
+    std::ifstream fs("../res" + path.to_string(), std::ios::in);
+    if (!fs.is_open())
+    {
+        str = "你好世界";
+    }
+    else
+    {
+        fs.seekg(0, std::ios::end);
+        std::size_t len = fs.tellg();
+        fs.seekg(0, std::ios::beg);
+        str.resize(len);
+        fs.read(&(str[0]), str.size());
+        if (!fs && !fs.eof())
+            str = "你好";
+    }
+
+    if (!context.resSetStateCode(stateCode) ||
+        !context.resSetHeader("Content-Type", "text/html; charset=utf-8") ||
+        !context.resSetLength(str.size()) ||
+        !context.resSend(str) )
+    {
+        QINMO_DEBUG("failed to send html, close connection");
+        context.conClose();
+    }
+}
 
 void Server::sendJson(Context& context, StateCode stateCode, ResultCode code, qinmo::StringView message, const json& data)
 {
