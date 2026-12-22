@@ -81,7 +81,16 @@ void Server::registerMessage(Context& context)
     QINMO_DEBUG("in register");
 
     // parse json
-    json js = json::parse(bodys_.getContext(context.conConnection()));
+    json js = json::parse(bodys_.getContext(context.conConnection()), nullptr, false);
+    if (js.is_discarded())
+        return sendJson(context, StateCode::Code400, ResultCode::FailedParseformat, "failed to parse format", nullptr);
+
+    if (!js.is_object() ||
+        !js.contains("email") || !js["email"].is_string() ||
+        !js.contains("password") || !js["password"].is_string())
+    {
+        return sendJsonInvalid(context);
+    }
 
     // email to lower
     std::string email = js["email"];
@@ -115,14 +124,17 @@ void Server::loginMessage(Context& context)
 {
     QINMO_DEBUG("in login");
 
-    // parse and check params
+    // parse json
     json js = json::parse(bodys_.getContext(context.conConnection()), nullptr, false);
-    // 400 Bad Request
-    if ()
+    if (js.is_discarded())
         return sendJson(context, StateCode::Code400, ResultCode::FailedParseformat, "failed to parse format", nullptr);
 
-    if (!js.is_object() || !js.contains("email") || !js.contains("password") || !js["email"].is_string() || !js["password"].is_string())
-        return sendJsonInternalError(context);
+    if (!js.is_object() ||
+        !js.contains("email") || !js.contains("password") ||
+        !js["email"].is_string() || !js["password"].is_string())
+    {
+        return sendJsonInvalid(context);
+    }
 
     std::string email = js["email"];
     std::string password = js["password"];
@@ -136,7 +148,7 @@ void Server::loginMessage(Context& context)
     if (!users_.queryByEmail(email, user))
     {
         sendJson(context, StateCode::Code401, ResultCode::IncorrectEmailOrPassword, "invaild email or password", nullptr);
-        QINMO_DEBUG("email is non-exists");
+        QINMO_DEBUG("email is non-exists, ", user.email);
         return;
     }
 
@@ -211,18 +223,12 @@ void Server::sendJsonInternalError(Context& context)
     sendJson(context, StateCode::Code500, ResultCode::InternalError, "system error", nullptr);
 }
 
-// void Server::sendJsonInvalid(Context& context)
-// {
-//     QINMO_DEBUG("send invalid response");
+void Server::sendJsonInvalid(Context& context)
+{
+    QINMO_DEBUG("send invalid response");
 
-//     if (context.resSetStateCode(StateCode::Code400) &&
-//         context.resSetLength(0) &&
-//     )
-//         return;
-
-//     QINMO_DEBUG("failed to send, close connection");
-//     return sendJson(context, StateCode::Code400, ResultCode::FailedParseformat);
-// }
+    return sendJson(context, StateCode::Code400, ResultCode::InvalidRequest, "invalid format or message", nullptr);
+}
 
 bool Server::setCookie(Context& context, const std::string& base64url)
 {

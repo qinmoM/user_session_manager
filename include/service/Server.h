@@ -38,7 +38,8 @@ private:
         InvalidRequest = 1,             // invalid request
         FailedParseformat = 2,          // failed to parse format
         EmailRegistered = 3,            // email has been registered
-        IncorrectEmailOrPassword = 4    // incorrect email or password
+        IncorrectEmailOrPassword = 4,   // incorrect email or password
+        InternalError = 5               // system error
     };
 
     using json = nlohmann::json;
