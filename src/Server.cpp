@@ -54,7 +54,7 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
             auto routeRes = routeResults_.getContext(context.conConnection());
             // invalid request
             if (!routeRes.isMatched() || RouteType::None == routeRes.getRoute())
-                return handleInvalid(context);
+                return sendJsonInvalid(context);
 
             context.resSetKeepAlive();
 
@@ -92,7 +92,7 @@ void Server::registerMessage(Context& context)
     std::string password = js["password"];
     std::string password_hash = argon2id_encoded(std::string(password.data(), password.size()));
     if (password_hash.empty())
-        return handleInvalid(context);
+        return sendJsonInternalError(context);
 
     User user;
     user.email = email;
@@ -103,7 +103,7 @@ void Server::registerMessage(Context& context)
     if (!users_.insert(user, ret))
     {
         if (!ret)
-            return handleInvalid(context);
+            return sendJsonInternalError(context);
 
         sendJson(context, StateCode::Code409, ResultCode::EmailRegistered, "email already exists", nullptr);
     }
@@ -116,13 +116,14 @@ void Server::loginMessage(Context& context)
     QINMO_DEBUG("in login");
 
     // parse and check params
-    json js;
-    try { js = json::parse(bodys_.getContext(context.conConnection())); }
-    catch (const json::exception&)
-    {
-        // 400 Bad Request
+    json js = json::parse(bodys_.getContext(context.conConnection()), nullptr, false);
+    // 400 Bad Request
+    if ()
         return sendJson(context, StateCode::Code400, ResultCode::FailedParseformat, "failed to parse format", nullptr);
-    }
+
+    if (!js.is_object() || !js.contains("email") || !js.contains("password") || !js["email"].is_string() || !js["password"].is_string())
+        return sendJsonInternalError(context);
+
     std::string email = js["email"];
     std::string password = js["password"];
     for (char& c : email)
@@ -151,22 +152,22 @@ void Server::loginMessage(Context& context)
     std::string token = get_rand_bytes(32);
     std::string tokenHash = sha256(token);
     if (token.empty() || tokenHash.empty())
-        return handleInvalid(context);
+        return sendJsonInternalError(context);
 
     // insert session
     UserSession session;
     if (tokenHash.size() != session.token_hash.size())
-        return handleInvalid(context);
+        return sendJsonInternalError(context);
 
     int num;
     session.user_id = user.id;
     std::copy(tokenHash.begin(), tokenHash.end(), session.token_hash.begin());
     if (!sessions_.insert(session, num))
-        return handleInvalid(context);
+        return sendJsonInternalError(context);
 
     // set cookie in current context
     if (!setCookie(context, base64url_encode_t(token)))
-        return handleInvalid(context);
+        return sendJsonInternalError(context);
 
     // send json to client
     sendJson(context, StateCode::Code200, ResultCode::Success, "success", nullptr);
@@ -198,20 +199,30 @@ void Server::sendJson(Context& context, StateCode stateCode, ResultCode code, qi
         !context.resSetLength(res.size()) ||
         !context.resSend(res) )
     {
-        handleInvalid(context);
+        QINMO_DEBUG("failed to send json, close connection");
+        context.conClose();
     }
 }
 
-void Server::handleInvalid(Context& context)
+void Server::sendJsonInternalError(Context& context)
 {
-    QINMO_DEBUG("send invalid response");
+    QINMO_DEBUG("send internal error response");
 
-    if (context.resSetStateCode(StateCode::Code500) && context.resSetLength(0))
-        return;
-
-    QINMO_DEBUG("failed to send, close connection");
-    return context.conClose();
+    sendJson(context, StateCode::Code500, ResultCode::InternalError, "system error", nullptr);
 }
+
+// void Server::sendJsonInvalid(Context& context)
+// {
+//     QINMO_DEBUG("send invalid response");
+
+//     if (context.resSetStateCode(StateCode::Code400) &&
+//         context.resSetLength(0) &&
+//     )
+//         return;
+
+//     QINMO_DEBUG("failed to send, close connection");
+//     return sendJson(context, StateCode::Code400, ResultCode::FailedParseformat);
+// }
 
 bool Server::setCookie(Context& context, const std::string& base64url)
 {
