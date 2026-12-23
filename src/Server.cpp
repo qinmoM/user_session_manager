@@ -36,9 +36,12 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
     server_.setHeadersFunc(
         [this](Context& context)
         {
-            QINMO_DEBUG("header");
-            bodys_.getContext(context.conConnection()).clear();
-            routeResults_.getContext(context.conConnection()) = routes_.match(context.reqMethod(), context.reqPath());
+            auto connect = context.conConnection();
+            QINMO_DEBUG("header fd=", connect->getfd());
+            bodys_.getContext(connect).clear();
+            routeResults_.getContext(connect) = routes_.match(context.reqMethod(), context.reqPath());
+
+            QINMO_DEBUG(static_cast<int>(context.reqMethod()), " ", context.reqPath(), " - route:", static_cast<int>(routeResults_.getContext(connect).getRoute()));
             QINMO_DEBUG("header end");
         });
     server_.setMessageFunc(
@@ -81,7 +84,7 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
 void Server::registerMessage(Context& context)
 {
     auto body = bodys_.getContext(context.conConnection());
-    QINMO_DEBUG("in register : ", body);
+    QINMO_DEBUG("in register fd=", context.conConnection()->getfd(), " : ", body);
 
     // parse json
     json js = json::parse(body, nullptr, false);
@@ -127,7 +130,7 @@ void Server::registerMessage(Context& context)
 
 void Server::loginMessage(Context& context)
 {
-    QINMO_DEBUG("in login");
+    QINMO_DEBUG("in login fd=", context.conConnection()->getfd());
 
     // parse json
     json js = json::parse(bodys_.getContext(context.conConnection()), nullptr, false);
@@ -196,6 +199,7 @@ void Server::logoutMessage(Context& context)
 
 void Server::indexMessage(Context& context)
 {
+    QINMO_DEBUG("in index fd=", context.conConnection()->getfd());
     sendHtml(context, StateCode::Code200, "/index.html");
 }
 
