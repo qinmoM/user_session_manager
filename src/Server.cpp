@@ -205,6 +205,20 @@ void Server::indexMessage(Context& context)
 
 
 
+void Server::sendNotFound(Context& context)
+{
+    std::string str("Not Found");
+
+    if (!context.resSetStateCode(StateCode::Code404) ||
+        !context.resSetHeader("Content-Type", "text/plain; charset=utf-8") ||
+        !context.resSetLength(str.size()) ||
+        !context.resSend(str))
+    {
+        QINMO_DEBUG("failed to send Not Found plain, close connection");
+        context.conClose();
+    }
+}
+
 void Server::sendHtml(Context& context, StateCode stateCode, qinmo::StringView path)
 {
     std::string str;
