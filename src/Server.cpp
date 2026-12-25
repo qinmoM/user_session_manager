@@ -4,6 +4,74 @@
 namespace my
 {
 
+bool parseCookie(qinmo::StringView cookie, qinmo::StringView name, qinmo::StringView& value)
+{
+    value = {};
+
+    if (name.empty())
+        return false;
+
+    std::size_t begin = 0;
+    while (begin < cookie.size())
+    {
+        while (begin < cookie.size() &&
+               (cookie[begin] == ';' || std::isspace(static_cast<unsigned char>(cookie[begin]))))
+        {
+            ++begin;
+        }
+
+        if (begin == cookie.size())
+            break;
+
+        const std::size_t end = cookie.find(';', begin);
+        const std::size_t pairEnd = end == qinmo::StringView::npos ? cookie.size() : end;
+        const std::size_t equal = cookie.find('=', begin);
+
+        if (equal != qinmo::StringView::npos && equal < pairEnd)
+        {
+            std::size_t nameBegin = begin;
+            std::size_t nameEnd = equal;
+            while (nameBegin < nameEnd &&
+                   std::isspace(static_cast<unsigned char>(cookie[nameBegin])))
+            {
+                ++nameBegin;
+            }
+            while (nameEnd > nameBegin &&
+                   std::isspace(static_cast<unsigned char>(cookie[nameEnd - 1])))
+            {
+                --nameEnd;
+            }
+
+            if (qinmo::StringView(cookie.data() + nameBegin, nameEnd - nameBegin) == name)
+            {
+                std::size_t valueBegin = equal + 1;
+                std::size_t valueEnd = pairEnd;
+                while (valueBegin < valueEnd &&
+                       std::isspace(static_cast<unsigned char>(cookie[valueBegin])))
+                {
+                    ++valueBegin;
+                }
+                while (valueEnd > valueBegin &&
+                       std::isspace(static_cast<unsigned char>(cookie[valueEnd - 1])))
+                {
+                    --valueEnd;
+                }
+
+                value = qinmo::StringView(cookie.data() + valueBegin, valueEnd - valueBegin);
+                return true;
+            }
+        }
+
+        if (end == qinmo::StringView::npos)
+            break;
+        begin = end + 1;
+    }
+
+    return false;
+}
+
+
+
 Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAddr, unsigned int numSubThread)
     : server_(loop, listenAddr, numSubThread, false)
     , routes_(RouteType::None)
@@ -200,7 +268,15 @@ void Server::logoutMessage(Context& context)
 void Server::indexMessage(Context& context)
 {
     QINMO_DEBUG("in index fd=", context.conConnection()->getfd());
-    sendHtml(context, StateCode::Code200, "/index.html");
+
+    qinmo::StringView sv;
+    qinmo::StringView val;
+
+    sv = "Cookie";
+    if (!context.reqSingleHeader(sv) || !parseCookie(sv, "session", val))
+        sendHtml(context, StateCode::Code200, "/index.html");
+
+    ;
 }
 
 
@@ -224,19 +300,15 @@ void Server::sendHtml(Context& context, StateCode stateCode, qinmo::StringView p
     std::string str;
     std::ifstream fs("../res" + path.to_string(), std::ios::in);
     if (!fs.is_open())
-    {
-        str = "你好世界";
-    }
-    else
-    {
-        fs.seekg(0, std::ios::end);
-        std::size_t len = fs.tellg();
-        fs.seekg(0, std::ios::beg);
-        str.resize(len);
-        fs.read(&(str[0]), str.size());
-        if (!fs && !fs.eof())
-            str = "你好";
-    }
+        return sendNotFound(context);
+
+    fs.seekg(0, std::ios::end);
+    std::size_t len = fs.tellg();
+    fs.seekg(0, std::ios::beg);
+    str.resize(len);
+    fs.read(&(str[0]), str.size());
+    if (!fs && !fs.eof())
+        return sendJsonInternalError(context);
 
     if (!context.resSetStateCode(stateCode) ||
         !context.resSetHeader("Content-Type", "text/html; charset=utf-8") ||
