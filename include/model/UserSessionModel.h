@@ -9,6 +9,62 @@ namespace my
 class UserSessionModel
 {
 public:
+    bool findById(std::uint64_t id, UserSession& session)
+    {
+        auto conn = SqlitePool::getInstance().borrow();
+        if (!conn)
+            return false;
+
+        const std::string sql =
+            "select id, user_id, token_hash, created_at, last_active_at, expires_at, revoked_at "
+            "from user_sessions where id = ? limit 1;";
+
+        if (!conn->execute(sql, { std::to_string(id) }))
+            return false;
+
+        auto result = conn->getResult();
+        if (!result || !result->next())
+            return false;
+
+        UserSession found;
+        if (!readSession(*result, found))
+            return false;
+
+        session = std::move(found);
+        return true;
+    }
+
+    /// @param tokenHash the raw 32-byte SHA-256 value, not its hexadecimal text
+    bool findByTokenHash(const qinmo::StringView& tokenHash, UserSession& session)
+    {
+        if (tokenHash.size() != session.token_hash.size())
+            return false;
+
+        auto conn = SqlitePool::getInstance().borrow();
+        if (!conn)
+            return false;
+
+        const std::string sql =
+            "SELECT id, user_id, token_hash, created_at, last_active_at, expires_at, revoked_at "
+            "FROM user_sessions WHERE token_hash = CAST(? AS BLOB) LIMIT 1;";
+
+        if (!conn->execute(sql, { SqliteConn::Parameter::blob(tokenHash.data(), tokenHash.size()) }))
+        {
+            return false;
+        }
+
+        auto result = conn->getResult();
+        if (!result || !result->next())
+            return false;
+
+        UserSession found;
+        if (!readSession(*result, found))
+            return false;
+
+        session = std::move(found);
+        return true;
+    }
+
     /// @note need user_id, token_hash
     bool insert(UserSession& session, int& activeSessionNum)
     {
@@ -58,6 +114,60 @@ public:
             return rollback();
 
         activeSessionNum = std::stoi(*activeSessionCount);
+        return true;
+    }
+
+private:
+    static bool parseId(const std::string& text, std::int64_t& id)
+    {
+        if (text.empty())
+            return false;
+
+        const std::uint64_t maxValue = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+        std::uint64_t parsed = 0;
+
+        for (const char ch : text)
+        {
+            if (ch < '0' || ch > '9')
+                return false;
+
+            const std::uint64_t digit = static_cast<std::uint64_t>(ch - '0');
+            if (parsed > (maxValue - digit) / 10)
+                return false;
+
+            parsed = parsed * 10 + digit;
+        }
+
+        id = static_cast<std::int64_t>(parsed);
+        return true;
+    }
+
+    static bool readSession(SqliteConn::Result& result, UserSession& session)
+    {
+        const auto id = result.getString();
+        const auto userId = result.getString();
+        const auto tokenHash = result.getString();
+        const auto createdAt = result.getString();
+        const auto lastActiveAt = result.getString();
+        const auto expiresAt = result.getString();
+        const auto revokedAt = result.getString();
+
+        if (!id || !userId || !tokenHash || !createdAt || !lastActiveAt || !expiresAt ||
+            tokenHash->size() != session.token_hash.size())
+        {
+            return false;
+        }
+
+        UserSession found;
+        if (!parseId(*id, found.id) || !parseId(*userId, found.user_id))
+            return false;
+
+        std::copy(tokenHash->begin(), tokenHash->end(), found.token_hash.begin());
+        found.created_at = *createdAt;
+        found.last_active_at = *lastActiveAt;
+        found.expires_at = *expiresAt;
+        found.revoked_at = revokedAt;
+        session = std::move(found);
         return true;
     }
 };
