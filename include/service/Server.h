@@ -65,7 +65,7 @@ private:
     void sendJson(Context& context, StateCode stateCode, ResultCode code, qinmo::StringView message, const json& data);
     void sendJsonInternalError(Context& context);
     void sendJsonInvalid(Context& context);
-    bool setCookie(Context& context, const std::string& base64url);
+    bool setCookie(Context& context, const std::string& base64url, uint64_t maxAgeSeconds = 86400);
 
     HttpServer server_;
     RouteRules routes_;

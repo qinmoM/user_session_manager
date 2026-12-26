@@ -126,7 +126,11 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
             auto routeRes = routeResults_.getContext(context.conConnection());
             // invalid request
             if (!routeRes.isMatched() || RouteType::None == routeRes.getRoute())
-                return sendJsonInvalid(context);
+            {
+                sendJsonInvalid(context);
+                QINMO_DEBUG(context.resEnd());
+                return;
+            }
 
             context.resSetKeepAlive();
             context.resSetHeader("Cache-Control", "no-store");
@@ -274,9 +278,34 @@ void Server::indexMessage(Context& context)
 
     sv = "Cookie";
     if (!context.reqSingleHeader(sv) || !parseCookie(sv, "session", val))
-        sendHtml(context, StateCode::Code200, "/index.html");
+        return sendHtml(context, StateCode::Code200, "/index.html");
 
-    ;
+    UserSession session;
+    bool isNonExists = false;
+
+    std::string token = base64url_decode_t(val);
+    if (token.size() != session.token_hash.size())
+        return sendHtml(context, StateCode::Code200, "/index.html");
+
+    if (!sessions_.findByTokenHash(qinmo::StringView(token.data(), token.size()), session, isNonExists) && !isNonExists)
+    {
+        if (!setCookie(context, "", 0))
+            return sendJsonInternalError(context);
+
+        return sendJsonInternalError(context);
+    }
+
+    if (isNonExists || session.revoked_at)
+    {
+        if (!setCookie(context, "", 0))
+            return sendJsonInternalError(context);
+
+        return sendHtml(context, StateCode::Code200, "/index.html");
+    }
+
+    QINMO_DEBUG("valid token");
+    sendHtml(context, StateCode::Code200, "/home.html");
+    QINMO_DEBUG("end of index");
 }
 
 
@@ -352,9 +381,10 @@ void Server::sendJsonInvalid(Context& context)
     return sendJson(context, StateCode::Code400, ResultCode::InvalidRequest, "invalid format or message", nullptr);
 }
 
-bool Server::setCookie(Context& context, const std::string& base64url)
+bool Server::setCookie(Context& context, const std::string& base64url, uint64_t maxAgeSeconds)
 {
-    return context.resSetHeader("Set-Cookie", "session_token=" + base64url + "; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400");
+    return context.resSetHeader("Set-Cookie", "session=" + base64url + 
+        "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + std::to_string(maxAgeSeconds));
 }
 
 
