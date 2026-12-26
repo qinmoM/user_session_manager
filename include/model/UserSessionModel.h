@@ -35,7 +35,7 @@ public:
     }
 
     /// @param tokenHash the raw 32-byte SHA-256 value, not its hexadecimal text
-    bool findByTokenHash(const qinmo::StringView& tokenHash, UserSession& session)
+    bool findByTokenHash(const qinmo::StringView& tokenHash, UserSession& session, bool& isNonExists)
     {
         if (tokenHash.size() != session.token_hash.size())
             return false;
@@ -49,13 +49,17 @@ public:
             "FROM user_sessions WHERE token_hash = CAST(? AS BLOB) LIMIT 1;";
 
         if (!conn->execute(sql, { SqliteConn::Parameter::blob(tokenHash.data(), tokenHash.size()) }))
-        {
             return false;
-        }
 
         auto result = conn->getResult();
-        if (!result || !result->next())
+        if (!result)
             return false;
+
+        if (!result->next())
+        {
+            isNonExists = true;
+            return false;
+        }
 
         UserSession found;
         if (!readSession(*result, found))
