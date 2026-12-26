@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>主页</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: #f7f8fa;
+      color: #20242a;
+      font: 16px system-ui, sans-serif;
+    }
+    main { width: 100%; max-width: 340px; text-align: center; }
+    h1 { margin: 0 0 12px; font-size: 26px; }
+    p { min-height: 24px; margin: 0 0 28px; color: #465363; }
+    button {
+      padding: 12px 18px;
+      border: 0;
+      border-radius: 6px;
+      background: #20242a;
+      color: white;
+      cursor: pointer;
+      font: inherit;
+    }
+    button:disabled { opacity: .55; cursor: wait; }
+    :focus-visible { outline: 3px solid #487de0; outline-offset: 3px; }
+    #status { margin-top: 16px; margin-bottom: 0; color: #a12e2e; font-size: 14px; overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>欢迎回来</h1>
+    <p>你已登录。</p>
+    <button id="logout" type="button">退出登录</button>
+    <p id="status" role="status" aria-live="polite"></p>
+  </main>
+  <script>
+    // POST /api/auth/logout 使用当前 HttpOnly Cookie 撤销会话。
+    // 服务端成功后通过 Set-Cookie: session_token=; Max-Age=0 清除 Cookie。
+    // 前端无法直接删除 HttpOnly Cookie，因此由服务端完成删除。
+    const ResultCode = Object.freeze({
+      Success: 0,
+      InvalidRequest: 1,
+      FailedParseformat: 2,
+      EmailRegistered: 3,
+      IncorrectEmailOrPassword: 4,
+      InternalError: 5
+    });
+
+    const logout = document.getElementById('logout');
+    const status = document.getElementById('status');
+
+    logout.addEventListener('click', async () => {
+      if (logout.disabled) return;
+      logout.disabled = true;
+      status.textContent = '正在退出…';
+
+      try {
+        const response = await fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Accept': 'application/json' },
+          cache: 'no-store'
+        });
+        const data = await response.json().catch(() => null);
+
+        if (!data || !Number.isInteger(data.code) || typeof data.message !== 'string' || data.data !== null) {
+          throw new Error('服务器响应格式错误，请稍后重试。');
+        }
+
+        // 退出接口应幂等：会话已经失效时，也返回 code=0。
+        if (data.code !== ResultCode.Success || !response.ok) {
+          throw new Error(data.message || '退出登录失败，请稍后重试。');
+        }
+
+        window.location.replace('/');
+      } catch (error) {
+        status.textContent = error instanceof TypeError ? '无法连接服务器，请稍后重试。' : error.message;
+        logout.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
