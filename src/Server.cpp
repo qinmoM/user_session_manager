@@ -127,7 +127,11 @@ Server::Server(qinmo::net::EventLoop* loop, const qinmo::net::InetAddr& listenAd
             // invalid request
             if (!routeRes.isMatched() || RouteType::None == routeRes.getRoute())
             {
-                sendJsonInvalid(context);
+                if (Method::Get == context.reqMethod())
+                    sendHtml(context, StateCode::Code200, context.reqPath());
+                else
+                    sendJsonInvalid(context);
+
                 QINMO_DEBUG(context.resEnd());
                 return;
             }
@@ -259,6 +263,9 @@ void Server::loginMessage(Context& context)
     if (!setCookie(context, base64url_encode_t(token)))
         return sendJsonInternalError(context);
 
+    // if (token != base64url_decode_t(temp))
+    //     qinmo::println("error");
+
     // send json to client
     sendJson(context, StateCode::Code200, ResultCode::Success, "success", nullptr);
     QINMO_DEBUG("login successful");
@@ -283,11 +290,23 @@ void Server::indexMessage(Context& context)
     UserSession session;
     bool isNonExists = false;
 
-    std::string token = base64url_decode_t(val);
+    std::string token;
+    try { token = base64url_decode_t(val); }
+    catch (...)
+    {
+        QINMO_DEBUG("invalid token=", val);
+        setCookie(context, "", 0);
+        token.clear();
+    }
+
     if (token.size() != session.token_hash.size())
         return sendHtml(context, StateCode::Code200, "/index.html");
 
-    if (!sessions_.findByTokenHash(qinmo::StringView(token.data(), token.size()), session, isNonExists) && !isNonExists)
+    std::string token_hash = sha256(token);
+    if (token_hash.size() != session.token_hash.size())
+        return sendHtml(context, StateCode::Code200, "/index.html");
+
+    if (!sessions_.findByTokenHash(qinmo::StringView(token_hash.data(), token_hash.size()), session, isNonExists) && !isNonExists)
     {
         if (!setCookie(context, "", 0))
             return sendJsonInternalError(context);
