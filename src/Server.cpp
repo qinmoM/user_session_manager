@@ -275,44 +275,34 @@ void Server::logoutMessage(Context& context)
     qinmo::StringView sv;
     qinmo::StringView val;
 
+    // clear cookie
+    if (!setCookie(context, "", 0))
+    {
+        QINMO_DEBUG("failed to clear cookie, close connection");
+        return context.conClose();
+    }
+
+    // get rew token of cookie
     sv = "Cookie";
     if (!context.reqSingleHeader(sv) || !parseCookie(sv, "session", val))
-        return sendHtml(context, StateCode::Code200, "/index.html");
+        return sendJson(context, StateCode::Code200, ResultCode::Success, "success", nullptr);
 
-    UserSession session;
-    bool isNonExists = false;
-
+    // decode by base64url
     std::string token;
     try { token = base64url_decode_t(val); }
-    catch (...)
-    {
-        QINMO_DEBUG("invalid token=", val);
-        setCookie(context, "", 0);
-        token.clear();
-    }
+    catch (...) { token.clear(); }
 
-    if (token.size() != session.token_hash.size())
-        return sendHtml(context, StateCode::Code200, "/index.html");
+    if (token.size() != 32)
+        return sendJson(context, StateCode::Code200, ResultCode::Success, "success", nullptr);
 
+    // decode by sha256
     std::string token_hash = sha256(token);
-    if (token_hash.size() != session.token_hash.size())
-        return sendHtml(context, StateCode::Code200, "/index.html");
+    if (token_hash.size() != 32)
+        return sendJson(context, StateCode::Code200, ResultCode::Success, "success", nullptr);
 
-    if (!sessions_.findByTokenHash(qinmo::StringView(token_hash.data(), token_hash.size()), session, isNonExists) && !isNonExists)
-    {
-        if (!setCookie(context, "", 0))
-            return sendJsonInternalError(context);
-
+    // update database
+    if (!sessions_.revokeByTokenHash(qinmo::StringView(token_hash.data(), token_hash.size())))
         return sendJsonInternalError(context);
-    }
-
-    if (isNonExists || session.revoked_at)
-    {
-        if (!setCookie(context, "", 0))
-            return sendJsonInternalError(context);
-
-        return sendHtml(context, StateCode::Code200, "/index.html");
-    }
 
     sendJson(context, StateCode::Code200, ResultCode::Success, "success", nullptr);
     QINMO_DEBUG("logout successful");

@@ -35,7 +35,7 @@ public:
     }
 
     /// @param tokenHash the raw 32-byte SHA-256 value, not its hexadecimal text
-    bool findByTokenHash(const qinmo::StringView& tokenHash, UserSession& session, bool& isNonExists)
+    bool findByTokenHash(qinmo::StringView tokenHash, UserSession& session, bool& isNonExists)
     {
         if (tokenHash.size() != session.token_hash.size())
             return false;
@@ -119,6 +119,24 @@ public:
 
         activeSessionNum = std::stoi(*activeSessionCount);
         return true;
+    }
+
+    /// @param tokenHash raw 32-byte SHA-256 value
+    /// @return true if the update succeeds, including an absent or already revoked session
+    bool revokeByTokenHash(qinmo::StringView tokenHash)
+    {
+        if (tokenHash.size() != 32)
+            return false;
+
+        auto conn = SqlitePool::getInstance().borrow();
+        if (!conn)
+            return false;
+
+        const std::string sql =
+            "UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP "
+            "WHERE token_hash = CAST(? AS BLOB) AND revoked_at IS NULL;";
+
+        return conn->execute(sql, { SqliteConn::Parameter::blob(tokenHash.data(), tokenHash.size()) });
     }
 
 private:
