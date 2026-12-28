@@ -72,6 +72,8 @@ private:
 
     /// @return empty string on failed
     std::string getTokenHashByCookie(Context& context);
+    /// @note auto send when failed
+    bool parseJson(Context& context, json& json, const std::string& str, std::initializer_list<qinmo::StringView> fields = {});
 
     HttpServer server_;
     RouteRules routes_;

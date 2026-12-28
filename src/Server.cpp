@@ -163,16 +163,9 @@ void Server::registerMessage(Context& context)
     QINMO_DEBUG("in register fd=", context.conConnection()->getfd(), " : ", body);
 
     // parse json
-    json js = json::parse(body, nullptr, false);
-    if (js.is_discarded())
-        return sendJson(context, StateCode::Code400, ResultCode::FailedParseformat, "failed to parse format", nullptr);
-
-    if (!js.is_object() ||
-        !js.contains("email") || !js["email"].is_string() ||
-        !js.contains("password") || !js["password"].is_string())
-    {
-        return sendJsonInvalid(context);
-    }
+    json js;
+    if (!parseJson(context, js, bodys_.getContext(context.conConnection()), { "email", "password" }))
+        return;
 
     // email to lower
     std::string email = js["email"];
@@ -209,16 +202,9 @@ void Server::loginMessage(Context& context)
     QINMO_DEBUG("in login fd=", context.conConnection()->getfd());
 
     // parse json
-    json js = json::parse(bodys_.getContext(context.conConnection()), nullptr, false);
-    if (js.is_discarded())
-        return sendJson(context, StateCode::Code400, ResultCode::FailedParseformat, "failed to parse format", nullptr);
-
-    if (!js.is_object() ||
-        !js.contains("email") || !js.contains("password") ||
-        !js["email"].is_string() || !js["password"].is_string())
-    {
-        return sendJsonInvalid(context);
-    }
+    json js;
+    if (!parseJson(context, js, bodys_.getContext(context.conConnection()), { "email", "password" }))
+        return;
 
     std::string email = js["email"];
     std::string password = js["password"];
@@ -312,12 +298,14 @@ void Server::indexMessage(Context& context)
 {
     QINMO_DEBUG("in index fd=", context.conConnection()->getfd());
 
+    // parse base64url token of cookie, and return login page if token is invalid
     UserSession session;
     std::string token_hash = getTokenHashByCookie(context);
     bool isNonExists = false;
     if (token_hash.size() != tokenHashSize)
         return sendHtml(context, StateCode::Code200, "/index.html");
 
+    // find session in database
     if (!sessions_.findByTokenHash(qinmo::StringView(token_hash.data(), token_hash.size()), session, isNonExists) && !isNonExists)
     {
         if (!setCookie(context, "", 0))
@@ -326,6 +314,7 @@ void Server::indexMessage(Context& context)
         return sendJsonInternalError(context);
     }
 
+    // check validity, either manually revoked or expired
     if (isNonExists || session.revoked_at || session.expires_at <= qinmo::Timestamp::now().getSeconds())
     {
         if (!setCookie(context, "", 0))
@@ -333,8 +322,9 @@ void Server::indexMessage(Context& context)
 
         return sendHtml(context, StateCode::Code200, "/index.html");
     }
-
     QINMO_DEBUG("valid token");
+
+    // go to home page
     sendHtml(context, StateCode::Code200, "/home.html");
     QINMO_DEBUG("end of index");
 }
@@ -418,12 +408,40 @@ bool Server::setCookie(Context& context, const std::string& base64url, uint64_t 
         "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + std::to_string(maxAgeSeconds));
 }
 
+bool Server::parseJson(Context& context, json& json, const std::string& str, std::initializer_list<qinmo::StringView> fields)
+{
+    json = json::parse(str, nullptr, false);
+    if (json.is_discarded())
+    {
+        sendJson(context, StateCode::Code400, ResultCode::FailedParseformat, "failed to parse format", nullptr);
+        return false;
+    }
+
+    if (!json.is_object())
+    {
+        sendJsonInvalid(context);
+        return false;
+    }
+
+    for (qinmo::StringView sv : fields)
+    {
+        if (!json.contains(sv.data()) || !json[sv.data()].is_string())
+        {
+            sendJsonInvalid(context);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+
+
 std::string Server::getTokenHashByCookie(Context& context)
 {
-    qinmo::StringView sv;
     qinmo::StringView val;
+    qinmo::StringView sv = "Cookie";
 
-    sv = "Cookie";
     if (!context.reqSingleHeader(sv) || !parseCookie(sv, "session", val))
         return std::string();
 
