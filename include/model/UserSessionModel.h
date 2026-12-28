@@ -95,7 +95,7 @@ public:
 
         const auto now = qinmo::Timestamp::now();
         const auto nowSeconds = now.getSeconds();
-        const auto expiresAt = (now + 12 * 60 * 60 * qinmo::Timestamp::MicToSec).getSeconds();
+        const auto expiresAt = (now + 12ll * 60ll * 60ll * qinmo::Timestamp::MicToSec).getSeconds();
         const std::string countSql =
             "SELECT COUNT(*) FROM user_sessions "
             "WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?;";

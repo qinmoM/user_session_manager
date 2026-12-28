@@ -103,7 +103,10 @@
         }
         password.value = '';
         showStatus(data.message || (mode === 'login' ? '登录成功。' : '注册成功。'), true);
-        window.location.replace('/home.html');
+        if (mode === "login")
+          window.location.replace('/home.html');
+        else
+          window.location.replace('/');
       } catch (error) {
         showStatus(error instanceof TypeError ? '无法连接服务器，请检查网络后重试。' : error.message);
       } finally {
