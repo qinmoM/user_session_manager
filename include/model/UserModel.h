@@ -76,12 +76,7 @@ public:
         const std::string sql =
             "INSERT INTO users (email, password_hash, created_at, update_at) "
             "VALUES (?, ?, ?, ?);";
-        if (!conn->execute(sql, {
-                user.email,
-                user.password_hash,
-                std::to_string(now),
-                std::to_string(now)
-            }))
+        if (!conn->execute(sql, { user.email, user.password_hash, std::to_string(now), std::to_string(now) }))
         {
             if (SqliteConn::Error::Constraint == conn->getLastError())
                 isEmailRepeat = true;

@@ -346,7 +346,7 @@ void Server::indexMessage(Context& context)
         return sendJsonInternalError(context);
     }
 
-    if (isNonExists || session.revoked_at)
+    if (isNonExists || session.revoked_at || session.expires_at <= qinmo::Timestamp::now().getSeconds())
     {
         if (!setCookie(context, "", 0))
             return sendJsonInternalError(context);
