@@ -1,7 +1,9 @@
 #pragma once
 
 #include "model/entity/Entity.h"
+#include "db/SqlitePool.h"
 #include "crypto.h"
+#include <qinmo/base/Timestamp.h>
 
 namespace my
 {
@@ -9,16 +11,18 @@ namespace my
 class UserSessionModel
 {
 public:
-    bool findById(std::uint64_t id, UserSession& session)
+    bool findById(std::int64_t id, UserSession& session)
     {
+        if (id <= 0)
+            return false;
+
         auto conn = SqlitePool::getInstance().borrow();
         if (!conn)
             return false;
 
         const std::string sql =
-            "select id, user_id, token_hash, created_at, last_active_at, expires_at, revoked_at "
-            "from user_sessions where id = ? limit 1;";
-
+            "SELECT id, user_id, token_hash, created_at, last_active_at, expires_at, revoked_at "
+            "FROM user_sessions WHERE id = ? LIMIT 1;";
         if (!conn->execute(sql, { std::to_string(id) }))
             return false;
 
@@ -34,10 +38,11 @@ public:
         return true;
     }
 
-    /// @param tokenHash the raw 32-byte SHA-256 value, not its hexadecimal text
+    /// @param tokenHash the raw 32-byte SHA-256 value, not its encoded text
     bool findByTokenHash(qinmo::StringView tokenHash, UserSession& session, bool& isNonExists)
     {
-        if (tokenHash.size() != session.token_hash.size())
+        isNonExists = false;
+        if (tokenHash.size() != 32)
             return false;
 
         auto conn = SqlitePool::getInstance().borrow();
@@ -46,8 +51,7 @@ public:
 
         const std::string sql =
             "SELECT id, user_id, token_hash, created_at, last_active_at, expires_at, revoked_at "
-            "FROM user_sessions WHERE token_hash = CAST(? AS BLOB) LIMIT 1;";
-
+            "FROM user_sessions WHERE token_hash = ? LIMIT 1;";
         if (!conn->execute(sql, { SqliteConn::Parameter::blob(tokenHash.data(), tokenHash.size()) }))
             return false;
 
@@ -69,13 +73,14 @@ public:
         return true;
     }
 
-    /// @note need user_id, token_hash
+    /// @note Requires user_id and token_hash. Allows at most three active sessions per user.
+    /// @return true when inserted. activeSessionNum receives the count before insertion.
     bool insert(UserSession& session, int& activeSessionNum)
     {
-        if (session.token_hash.empty())
+        activeSessionNum = 0;
+        if (session.user_id <= 0)
             return false;
 
-        // obtain connection
         auto conn = SqlitePool::getInstance().borrow();
         if (!conn || !conn->transaction())
             return false;
@@ -88,36 +93,53 @@ public:
             return false;
         };
 
-        // obtain user's infomation
-        const std::string countSql = "select count(*) from user_sessions where user_id = ? "
-            "and revoked_at is null and expires_at > current_timestamp;";
-
-        if (!conn->execute(countSql, { std::to_string(session.user_id) }))
+        const auto now = qinmo::Timestamp::now();
+        const auto nowSeconds = now.getSeconds();
+        const auto expiresAt = (now + 2 * 60 * 60).getSeconds();
+        const std::string countSql =
+            "SELECT COUNT(*) FROM user_sessions "
+            "WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?;";
+        if (!conn->execute(countSql, { std::to_string(session.user_id), std::to_string(nowSeconds) }))
             return rollback();
 
-        auto res = conn->getResult();
-        if (!res || !res->next())
+        auto result = conn->getResult();
+        if (!result || !result->next())
             return rollback();
 
-        // Apply any active-session count limit here, if required.
-        const auto activeSessionCount = res->getString();
-        res.reset();
-
-        if (!activeSessionCount)
+        const auto countText = result->getString();
+        result.reset();
+        std::int64_t count = 0;
+        if (!countText || !parseInt64(*countText, count) || count < 0 || count > std::numeric_limits<int>::max())
             return rollback();
 
-        // insert data
+        activeSessionNum = static_cast<int>(count);
+        if (count >= 3)
+            return rollback();
+
         const std::string tokenHash(reinterpret_cast<const char*>(session.token_hash.data()), session.token_hash.size());
-        const std::string insertSql = "INSERT INTO user_sessions (user_id, token_hash, expires_at) "
-            "VALUES (?, CAST(? AS BLOB), datetime('now', '+2 hours'));";
+        const std::string insertSql =
+            "INSERT INTO user_sessions "
+            "(user_id, token_hash, created_at, last_active_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?);";
+        if (!conn->execute(insertSql, { std::to_string(session.user_id),
+                SqliteConn::Parameter::blob(tokenHash.data(), tokenHash.size()),
+                std::to_string(nowSeconds),
+                std::to_string(nowSeconds),
+                std::to_string(expiresAt)
+            }))
+        {
+            return rollback();
+        }
 
-        if (!conn->execute(insertSql, { std::to_string(session.user_id), tokenHash }))
+        const auto id = conn->getInsertId();
+        if (id <= 0 || !conn->commit())
             return rollback();
 
-        if (!conn->commit())
-            return rollback();
-
-        activeSessionNum = std::stoi(*activeSessionCount);
+        session.id = id;
+        session.created_at = nowSeconds;
+        session.last_active_at = nowSeconds;
+        session.expires_at = expiresAt;
+        session.revoked_at = qinmo::Optional<std::int64_t>{};
         return true;
     }
 
@@ -132,35 +154,36 @@ public:
         if (!conn)
             return false;
 
+        const auto revokedAt = qinmo::Timestamp::now().getSeconds();
         const std::string sql =
-            "UPDATE user_sessions SET revoked_at = CURRENT_TIMESTAMP "
-            "WHERE token_hash = CAST(? AS BLOB) AND revoked_at IS NULL;";
-
-        return conn->execute(sql, { SqliteConn::Parameter::blob(tokenHash.data(), tokenHash.size()) });
+            "UPDATE user_sessions SET revoked_at = ? "
+            "WHERE token_hash = ? AND revoked_at IS NULL;";
+        return conn->execute(sql, {
+            std::to_string(revokedAt),
+            SqliteConn::Parameter::blob(tokenHash.data(), tokenHash.size())
+        });
     }
 
 private:
-    static bool parseId(const std::string& text, std::int64_t& id)
+    static bool parseInt64(const std::string& text, std::int64_t& value)
     {
         if (text.empty())
             return false;
 
-        const std::uint64_t maxValue = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
-        std::uint64_t parsed = 0;
-
-        for (const char ch : text)
+        try
         {
-            if (ch < '0' || ch > '9')
+            std::size_t parsedLength = 0;
+            const auto parsed = std::stoll(text, &parsedLength);
+            if (parsedLength != text.size())
                 return false;
 
-            const std::uint64_t digit = static_cast<std::uint64_t>(ch - '0');
-            if (parsed > (maxValue - digit) / 10)
-                return false;
-
-            parsed = parsed * 10 + digit;
+            value = static_cast<std::int64_t>(parsed);
+        }
+        catch (const std::exception&)
+        {
+            return false;
         }
 
-        id = static_cast<std::int64_t>(parsed);
         return true;
     }
 
@@ -181,16 +204,27 @@ private:
         }
 
         UserSession found;
-        if (!parseId(*id, found.id) || !parseId(*userId, found.user_id))
+        if (!parseInt64(*id, found.id) || found.id <= 0 ||
+            !parseInt64(*userId, found.user_id) || found.user_id <= 0 ||
+            !parseInt64(*createdAt, found.created_at) ||
+            !parseInt64(*lastActiveAt, found.last_active_at) ||
+            !parseInt64(*expiresAt, found.expires_at))
+        {
             return false;
+        }
 
         std::copy(tokenHash->begin(), tokenHash->end(), found.token_hash.begin());
-        found.created_at = *createdAt;
-        found.last_active_at = *lastActiveAt;
-        found.expires_at = *expiresAt;
-        found.revoked_at = revokedAt;
+        if (revokedAt)
+        {
+            std::int64_t parsedRevokedAt{};
+            if (!parseInt64(*revokedAt, parsedRevokedAt))
+                return false;
+            found.revoked_at = parsedRevokedAt;
+        }
+
         session = std::move(found);
         return true;
     }
 };
+
 } // namespace my
