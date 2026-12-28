@@ -243,7 +243,7 @@ void Server::loginMessage(Context& context)
     }
 
     // generate token and hash
-    std::string token = get_rand_bytes(32);
+    std::string token = get_rand_bytes(tokenHashSize);
     std::string tokenHash = sha256(token);
     if (token.empty() || tokenHash.empty())
         return sendJsonInternalError(context);
@@ -292,12 +292,12 @@ void Server::logoutMessage(Context& context)
     try { token = base64url_decode_t(val); }
     catch (...) { token.clear(); }
 
-    if (token.size() != 32)
+    if (token.size() != tokenHashSize)
         return sendJson(context, StateCode::Code200, ResultCode::Success, "success", nullptr);
 
     // decode by sha256
     std::string token_hash = sha256(token);
-    if (token_hash.size() != 32)
+    if (token_hash.size() != tokenHashSize)
         return sendJson(context, StateCode::Code200, ResultCode::Success, "success", nullptr);
 
     // update database
@@ -312,30 +312,10 @@ void Server::indexMessage(Context& context)
 {
     QINMO_DEBUG("in index fd=", context.conConnection()->getfd());
 
-    qinmo::StringView sv;
-    qinmo::StringView val;
-
-    sv = "Cookie";
-    if (!context.reqSingleHeader(sv) || !parseCookie(sv, "session", val))
-        return sendHtml(context, StateCode::Code200, "/index.html");
-
     UserSession session;
+    std::string token_hash = getTokenHashByCookie(context);
     bool isNonExists = false;
-
-    std::string token;
-    try { token = base64url_decode_t(val); }
-    catch (...)
-    {
-        QINMO_DEBUG("invalid token=", val);
-        setCookie(context, "", 0);
-        token.clear();
-    }
-
-    if (token.size() != session.token_hash.size())
-        return sendHtml(context, StateCode::Code200, "/index.html");
-
-    std::string token_hash = sha256(token);
-    if (token_hash.size() != session.token_hash.size())
+    if (token_hash.size() != tokenHashSize)
         return sendHtml(context, StateCode::Code200, "/index.html");
 
     if (!sessions_.findByTokenHash(qinmo::StringView(token_hash.data(), token_hash.size()), session, isNonExists) && !isNonExists)
@@ -436,6 +416,34 @@ bool Server::setCookie(Context& context, const std::string& base64url, uint64_t 
 {
     return context.resSetHeader("Set-Cookie", "session=" + base64url + 
         "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" + std::to_string(maxAgeSeconds));
+}
+
+std::string Server::getTokenHashByCookie(Context& context)
+{
+    qinmo::StringView sv;
+    qinmo::StringView val;
+
+    sv = "Cookie";
+    if (!context.reqSingleHeader(sv) || !parseCookie(sv, "session", val))
+        return std::string();
+
+    std::string token;
+    try { token = base64url_decode_t(val); }
+    catch (...)
+    {
+        QINMO_DEBUG("invalid token=", val);
+        setCookie(context, "", 0);
+        token.clear();
+    }
+
+    if (token.size() != tokenHashSize)
+        return std::string();
+
+    std::string token_hash = sha256(token);
+    if (token_hash.size() != tokenHashSize)
+        return std::string();
+
+    return token_hash;
 }
 
 

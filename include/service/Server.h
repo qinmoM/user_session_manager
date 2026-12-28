@@ -54,6 +54,8 @@ private:
     using RouteResult = qinmo::net::http::RouteResult<RouteType>;
     using CRTcpConnPtr = qinmo::net::CRTcpConnPtr;
 
+    const std::size_t tokenHashSize = 32;
+
 private:
     void registerMessage(Context& context);
     void loginMessage(Context& context);
@@ -65,7 +67,11 @@ private:
     void sendJson(Context& context, StateCode stateCode, ResultCode code, qinmo::StringView message, const json& data);
     void sendJsonInternalError(Context& context);
     void sendJsonInvalid(Context& context);
+
     bool setCookie(Context& context, const std::string& base64url, uint64_t maxAgeSeconds = 86400);
+
+    /// @return empty string on failed
+    std::string getTokenHashByCookie(Context& context);
 
     HttpServer server_;
     RouteRules routes_;
