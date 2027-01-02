@@ -1,7 +1,6 @@
 #pragma once
 
 #include "SqliteConn.h"
-#include "qinmo/tool/ObjectPool.h"
 
 namespace my
 {

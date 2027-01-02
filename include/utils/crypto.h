@@ -6,7 +6,7 @@
 #include <qinmo/tool/StringView.h>
 #include <limits>
 
-namespace my
+namespace my::crypto
 {
 
 /// @brief get `byte`-byte crypto rand string
@@ -24,14 +24,17 @@ inline std::string get_rand_bytes(std::size_t byte)
 }
 
 
+
+constexpr uint32_t Sha256Size = 32;
+
 /// @brief calculate SHA-256
 /// @return returns a 32-byte SHA-256 result on success; otherwise returns an empty string
 inline std::string sha256(qinmo::StringView sv)
 {
-    std::string res(32, '\0');
+    std::string res(Sha256Size, '\0');
     std::size_t digest_size = 0;
     int ret = EVP_Q_digest(NULL, "SHA256", NULL, sv.data(), sv.size(), reinterpret_cast<unsigned char*>(&res[0]), &digest_size);
-    if (1 != ret || 32 != digest_size)
+    if (1 != ret || Sha256Size != digest_size)
         return std::string();
 
     return res;
@@ -46,6 +49,7 @@ inline std::string sha256_t(qinmo::StringView sv)
 
     return res;
 }
+
 
 
 /// @brief generate RFC4122 UUID v4 with lower case
@@ -88,7 +92,7 @@ inline std::string uuid_v4_t()
 
 
 /// @brief encode PHC use Argon2id hash
-/// @return returns argon2id hash string on success; otherwise returns an empty string
+/// @return returns a 32-byte argon2id hash string on success; otherwise returns an empty string
 inline std::string argon2id_encoded(qinmo::StringView password)
 {
     constexpr uint32_t memory = 65536;  // 64MiB
@@ -142,6 +146,47 @@ inline bool argon2id_verify_t(const std::string& encoded_hash, qinmo::StringView
 
 
 
+
+inline bool base64url_encode(qinmo::StringView bytes, std::string& output)
+{
+    if (bytes.empty())
+    {
+        output.clear();
+        return true;
+    }
+
+    // EVP_EncodeBlock takes an int and returns the encoded length as an int.
+    constexpr std::size_t max_input = (std::numeric_limits<int>::max() / 4) * 3;
+    if (bytes.size() > max_input)
+        return false;
+
+    const std::size_t encoded_size = 4 * ((bytes.size() + 2) / 3);
+    std::string encoded(encoded_size + 1, '\0'); // OpenSSL writes a trailing NUL.
+
+    const int written = EVP_EncodeBlock(
+        reinterpret_cast<unsigned char*>(&encoded[0]),
+        reinterpret_cast<const unsigned char*>(bytes.data()),
+        static_cast<int>(bytes.size())
+    );
+    if (written != static_cast<int>(encoded_size))
+        return false;
+
+    encoded.resize(encoded_size);
+
+    while (encoded.back() == '=')
+        encoded.pop_back();
+
+    for (char& c : encoded)
+    {
+        if (c == '+')
+            c = '-';
+        else if (c == '/')
+            c = '_';
+    }
+
+    output = std::move(encoded);
+    return true;
+}
 /// @brief convert to base64URL
 /// @throw throw length_error and runtime_error
 inline std::string base64url_encode_t(qinmo::StringView bytes)
@@ -181,6 +226,54 @@ inline std::string base64url_encode_t(qinmo::StringView bytes)
     return encoded;
 }
 
+inline bool base64url_decode(qinmo::StringView encoded, std::string& output, bool autoCheck = true)
+{
+    if (encoded.empty())
+    {
+        output.clear();
+        return true;
+    }
+
+    const std::size_t remainder = encoded.size() % 4;
+    if (remainder == 1)
+        return false;
+
+    const std::size_t padding = (4 - remainder) % 4;
+    constexpr std::size_t max_input = std::numeric_limits<int>::max();
+    if (encoded.size() > max_input - padding)
+        return false;
+
+    std::string base64(encoded.data(), encoded.size());
+    for (char& c : base64)
+    {
+        if (c == '-')
+            c = '+';
+        else if (c == '_')
+            c = '/';
+        else if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
+            return false;
+    }
+    base64.append(padding, '=');
+
+    // EVP_DecodeBlock counts the bytes corresponding to padding.
+    std::string bytes(3 * (base64.size() / 4), '\0');
+    const int written = EVP_DecodeBlock(
+        reinterpret_cast<unsigned char*>(&bytes[0]),
+        reinterpret_cast<const unsigned char*>(base64.data()),
+        static_cast<int>(base64.size())
+    );
+    if (written < 0 || static_cast<std::size_t>(written) != bytes.size())
+        return false;
+
+    bytes.resize(bytes.size() - padding);
+
+    // Reject alternate spellings with nonzero unused bits.
+    if (autoCheck && base64url_encode_t(bytes) != encoded)
+        return false;
+
+    output = std::move(bytes);
+    return true;
+}
 /// @brief decode base64URL string
 /// @throw throw invalid_argument and length_error
 inline std::string base64url_decode_t(qinmo::StringView encoded)
@@ -228,4 +321,4 @@ inline std::string base64url_decode_t(qinmo::StringView encoded)
     return bytes;
 }
 
-} // namespace my
+} // namespace my::crypto

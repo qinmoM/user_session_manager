@@ -1,7 +1,7 @@
 #pragma once
 
 #include "sqlite3.h"
-#include "qinmo/tool.h"
+#include <qinmo/tool.h>
 #include <iostream>
 #include <string>
 #include <vector>

@@ -2,7 +2,6 @@
 
 #include "model/entity/Entity.h"
 #include "db/SqlitePool.h"
-#include "crypto.h"
 #include <qinmo/base/Timestamp.h>
 
 namespace my
@@ -42,7 +41,7 @@ public:
     bool findByTokenHash(qinmo::StringView tokenHash, UserSession& session, bool& isNonExists)
     {
         isNonExists = false;
-        if (tokenHash.size() != 32)
+        if (tokenHash.size() != crypto::Sha256Size)
             return false;
 
         auto conn = SqlitePool::getInstance().borrow();
@@ -75,9 +74,10 @@ public:
 
     /// @note Requires user_id and token_hash. Allows at most three active sessions per user.
     /// @return true when inserted. activeSessionNum receives the count before insertion.
-    bool insert(UserSession& session, int& activeSessionNum)
+    bool insert(UserSession& session)
+    // bool insert(UserSession& session, int& activeSessionNum)
     {
-        activeSessionNum = 0;
+        // activeSessionNum = 0;
         if (session.user_id <= 0)
             return false;
 
@@ -112,7 +112,7 @@ public:
         if (!countText || !parseInt64(*countText, count) || count < 0 || count > std::numeric_limits<int>::max())
             return rollback();
 
-        activeSessionNum = static_cast<int>(count);
+        // activeSessionNum = static_cast<int>(count);
         if (count >= 3)
             return rollback();
 
@@ -147,7 +147,7 @@ public:
     /// @return true if the update succeeds, including an absent or already revoked session
     bool revokeByTokenHash(qinmo::StringView tokenHash)
     {
-        if (tokenHash.size() != 32)
+        if (tokenHash.size() != crypto::Sha256Size)
             return false;
 
         auto conn = SqlitePool::getInstance().borrow();
